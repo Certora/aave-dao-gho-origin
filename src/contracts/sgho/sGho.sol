@@ -15,16 +15,17 @@ import {ERC20Upgradeable} from 'openzeppelin-contracts-upgradeable/contracts/tok
 import {PausableUpgradeable} from 'openzeppelin-contracts-upgradeable/contracts/utils/PausableUpgradeable.sol';
 import {RescuableACL} from 'solidity-utils/contracts/utils/RescuableACL.sol';
 import {RescuableBase, IRescuableBase} from 'solidity-utils/contracts/utils/RescuableBase.sol';
+import {WadRayMath} from 'aave-v3-origin/contracts/protocol/libraries/math/WadRayMath.sol';
+import {PercentageMath} from 'aave-v3-origin/contracts/protocol/libraries/math/PercentageMath.sol';
+import {MathUtils} from 'aave-v3-origin/contracts/protocol/libraries/math/MathUtils.sol';
 import {IsGho} from 'src/contracts/sgho/interfaces/IsGho.sol';
 
 /**
  * @title sGHO Token
- * @author kpk, TokenLogic & Aave Labs
+ * @author TokenLogic & Aave Labs
  * @notice sGHO is an ERC4626 vault that allows users to deposit GHO and earn yield.
- * @dev This contract implements the ERC4626 standard for tokenized vaults, where the underlying asset is GHO.
- * It also includes functionalities for yield generation based on a target rate, and administrative roles for managing the contract.
  */
-contract sGho is
+abstract contract sGho is
   Initializable,
   ERC4626Upgradeable,
   ERC20PermitUpgradeable,
@@ -36,24 +37,28 @@ contract sGho is
   using Math for uint256;
   using SafeCast for uint256;
 
-  /// @dev RAY is used for high-precision mathematical operations to avoid rounding errors
-  uint176 private constant RAY = 1e27;
-
-  /// @custom:storage-location erc7201:gho.storage.sGHO
+  /// @dev yieldIndex The yield index at the last checkpoint, expressed in RAY.
+  /// @dev lastUpdate The timestamp of the last checkpoint.
+  /// @dev targetRate The annual rate, compounded every second, expressed in basis points.
+  /// @dev supplyCap The maximum total assets allowed in the vault, expressed in whole assets (not scaled by decimals).
+  /// @dev pendingRateEffectiveAt The timestamp at which the scheduled update takes effect, zero if there is none.
+  /// @dev pendingTargetRate The scheduled target rate, expressed in basis points.
+  /// @custom:storage-location erc7201:gho.storage.sGho
   struct sGhoStorage {
-    // Storage variables - Optimally packed for gas efficiency
-    uint176 yieldIndex; // 22 bytes - current yield index for share/asset conversion
-    uint64 lastUpdate; // 8 bytes - timestamp of last yield index update
-    uint16 targetRate; // 2 bytes - target annual yield rate in basis points (e.g., 1000 = 10%)
-    uint160 supplyCap; // 20 bytes - maximum total assets allowed in the vault
-    uint96 ratePerSecond; // 12 bytes - cached rate per second for gas efficiency
+    uint120 yieldIndex;
+    uint40 lastUpdate;
+    uint16 targetRate;
+    uint40 supplyCap;
+    uint40 pendingRateEffectiveAt;
+    //
+    uint16 pendingTargetRate;
   }
 
   // keccak256(abi.encode(uint256(keccak256("gho.storage.sGho")) - 1)) & ~bytes32(uint256(0xff))
-  bytes32 private constant sGhoStorageLocation =
+  bytes32 internal constant sGhoStorageLocation =
     0x52190d4bcaca04cac5a7c2ae78ea3854d285be3b91819fb1b3ed9862d9a9a400;
 
-  function _getSGhoStorage() private pure returns (sGhoStorage storage $) {
+  function _getSGhoStorage() internal pure returns (sGhoStorage storage $) {
     assembly {
       $.slot := sGhoStorageLocation
     }
@@ -61,6 +66,10 @@ contract sGho is
 
   /// @inheritdoc IsGho
   uint16 public constant MAX_SAFE_RATE = 50_00;
+
+  /// @dev Maximum value of `rate * elapsed / year` since the last checkpoint.
+  /// @dev Bounds the growth factor by `e ^ MAX_ACCRUAL_EXPONENT`, so the unchecked compounding cannot overflow.
+  uint256 internal constant MAX_ACCRUAL_EXPONENT = 21;
 
   /// @inheritdoc IsGho
   bytes32 public constant PAUSE_GUARDIAN_ROLE = keccak256('PAUSE_GUARDIAN_ROLE');
@@ -71,25 +80,30 @@ contract sGho is
   /// @inheritdoc IsGho
   bytes32 public constant YIELD_MANAGER_ROLE = keccak256('YIELD_MANAGER_ROLE');
 
-  /**
-   * @dev Disable initializers on the implementation contract
-   */
-  constructor() {
-    _disableInitializers();
-  }
+  /// @inheritdoc IsGho
+  bytes32 public constant RATE_CANCELLER_ROLE = keccak256('RATE_CANCELLER_ROLE');
 
   /**
-   * @notice Initializer for the sGHO vault.
+   * @dev Initializes the vault state. Must be called within an initializer or reinitializer.
+   * @dev Reverts with `InvalidDecimals` if the GHO token does not have the same decimals as the vault.
+   * @dev Reverts if the initial yield index is below RAY or the initial checkpoint timestamp is in the future.
    * @param gho Address of the underlying GHO token.
-   * @param initialSupplyCap The total supply cap for the vault.
-   * @param owner The address that will be granted the DEFAULT_ADMIN_ROLE.
+   * @param initialSupplyCap The supply cap for the vault, in whole assets.
+   * @param owner The address granted `DEFAULT_ADMIN_ROLE` and `PAUSE_GUARDIAN_ROLE`.
+   * @param initialYieldIndex The initial yield index, expressed in RAY.
+   * @param initialLastUpdate The initial checkpoint timestamp.
+   * @param initialTargetRate The initial target rate, in basis points.
    */
-  function initialize(
+  function __sGho_init(
     address gho,
-    uint160 initialSupplyCap,
-    address owner
-  ) public payable initializer {
+    uint40 initialSupplyCap,
+    address owner,
+    uint120 initialYieldIndex,
+    uint40 initialLastUpdate,
+    uint16 initialTargetRate
+  ) internal onlyInitializing {
     if (gho == address(0) || owner == address(0)) revert ZeroAddressNotAllowed();
+    if (IERC20Metadata(gho).decimals() != decimals()) revert InvalidDecimals();
 
     __ERC20_init('sGho', 'sGho');
     __ERC4626_init(IERC20(gho));
@@ -99,12 +113,19 @@ contract sGho is
     _grantRole(DEFAULT_ADMIN_ROLE, owner);
     _grantRole(PAUSE_GUARDIAN_ROLE, owner);
 
-    sGhoStorage storage $ = _getSGhoStorage();
-    $.supplyCap = initialSupplyCap;
-    $.yieldIndex = RAY;
-    $.lastUpdate = uint64(block.timestamp);
-    $.ratePerSecond = 0; // Initial rate is 0, so ratePerSecond is 0 (no yield initially)
-    $.targetRate = 0;
+    if (initialTargetRate > MAX_SAFE_RATE) {
+      revert MaxRateExceeded();
+    }
+    if (initialLastUpdate > block.timestamp) {
+      revert LastUpdateInFuture();
+    }
+    if (initialYieldIndex < WadRayMath.RAY) {
+      revert YieldIndexTooLow();
+    }
+
+    _getSGhoStorage().supplyCap = initialSupplyCap;
+    _setCheckpoint(initialYieldIndex, initialLastUpdate, initialTargetRate);
+    emit YieldUpdated(initialYieldIndex, initialTargetRate, initialLastUpdate);
   }
 
   /// @inheritdoc IsGho
@@ -139,27 +160,41 @@ contract sGho is
   }
 
   /// @inheritdoc IsGho
-  function setTargetRate(uint16 newRate) public onlyRole(YIELD_MANAGER_ROLE) {
-    sGhoStorage storage $ = _getSGhoStorage();
-    // Update the yield index before changing the rate to ensure proper accrual
+  function setTargetRate(uint16 newRate, uint40 effectiveAt) public onlyRole(YIELD_MANAGER_ROLE) {
     if (newRate > MAX_SAFE_RATE) {
       revert MaxRateExceeded();
     }
-    _updateYieldIndex();
-    $.targetRate = newRate;
+    if (effectiveAt < block.timestamp) {
+      revert EffectiveTimestampInPast();
+    }
 
-    // Convert targetRate from basis points to ray (1e27 scale)
-    // targetRate is in basis points (e.g., 1000 = 10%)
-    uint256 annualRateRay = (uint256(newRate) * RAY) / 10000;
-    // Calculate the rate per second (annual rate / seconds in a year)
-    $.ratePerSecond = (annualRateRay / 365 days).toUint96();
+    _applyPendingTargetRate();
 
-    emit TargetRateUpdated(newRate);
+    sGhoStorage storage $ = _getSGhoStorage();
+    if ($.pendingRateEffectiveAt != 0) {
+      _cancelPendingTargetRate();
+    }
+
+    $.pendingRateEffectiveAt = effectiveAt;
+    $.pendingTargetRate = newRate;
+    emit TargetRateScheduled(newRate, effectiveAt);
+
+    _applyPendingTargetRate();
   }
 
   /// @inheritdoc IsGho
-  function setSupplyCap(uint160 newSupplyCap) public onlyRole(YIELD_MANAGER_ROLE) {
-    _getSGhoStorage().supplyCap = newSupplyCap;
+  function cancelPendingTargetRate() external onlyRole(RATE_CANCELLER_ROLE) {
+    uint40 effectiveAt = _getSGhoStorage().pendingRateEffectiveAt;
+    if (effectiveAt == 0 || block.timestamp >= effectiveAt) {
+      revert NoPendingTargetRate();
+    }
+
+    _cancelPendingTargetRate();
+  }
+
+  /// @inheritdoc IsGho
+  function setSupplyCap(uint256 newSupplyCap) public onlyRole(YIELD_MANAGER_ROLE) {
+    _getSGhoStorage().supplyCap = newSupplyCap.toUint40();
     emit SupplyCapUpdated(newSupplyCap);
   }
 
@@ -179,13 +214,25 @@ contract sGho is
   }
 
   /// @inheritdoc IsGho
-  function lastUpdate() public view returns (uint64) {
-    return _getSGhoStorage().lastUpdate;
+  function lastUpdate() public view returns (uint256) {
+    (, uint40 timestamp, , ) = _getCheckpoint();
+    return timestamp;
   }
 
   /// @inheritdoc IsGho
   function targetRate() public view returns (uint16) {
-    return _getSGhoStorage().targetRate;
+    (, , uint16 rate, ) = _getCheckpoint();
+    return rate;
+  }
+
+  /// @inheritdoc IsGho
+  function pendingTargetRate() public view returns (uint16, uint40) {
+    sGhoStorage storage $ = _getSGhoStorage();
+    uint40 effectiveAt = $.pendingRateEffectiveAt;
+    if (effectiveAt == 0 || block.timestamp >= effectiveAt) {
+      return (0, 0);
+    }
+    return ($.pendingTargetRate, effectiveAt);
   }
 
   /// @inheritdoc IsGho
@@ -222,9 +269,9 @@ contract sGho is
       return 0;
     }
 
-    sGhoStorage storage $ = _getSGhoStorage();
+    uint256 cap = uint256(_getSGhoStorage().supplyCap) * 10 ** decimals();
     uint256 currentAssets = totalAssets();
-    return currentAssets >= $.supplyCap ? 0 : $.supplyCap - currentAssets;
+    return currentAssets >= cap ? 0 : cap - currentAssets;
   }
 
   /// @inheritdoc IERC4626
@@ -233,25 +280,21 @@ contract sGho is
   }
 
   /// @inheritdoc IsGho
-  function supplyCap() public view returns (uint160) {
+  function supplyCap() public view returns (uint256) {
     return _getSGhoStorage().supplyCap;
   }
 
   /**
-   * @notice Returns the total supply of vault tokens, converted to assets, rounded down
+   * @notice Returns the total supply converted to assets, rounded down.
    */
   function totalAssets() public view override returns (uint256) {
     return _convertToAssets(totalSupply(), Math.Rounding.Floor);
   }
 
   /// @inheritdoc IsGho
-  function ratePerSecond() public view returns (uint96) {
-    return _getSGhoStorage().ratePerSecond;
-  }
-
-  /// @inheritdoc IsGho
-  function yieldIndex() public view returns (uint176) {
-    return _getSGhoStorage().yieldIndex;
+  function yieldIndex() public view returns (uint256) {
+    (uint120 index, , , ) = _getCheckpoint();
+    return index;
   }
 
   /**
@@ -262,8 +305,80 @@ contract sGho is
    * @param value Amount of tokens to move
    */
   function _update(address from, address to, uint256 value) internal override whenNotPaused {
-    _updateYieldIndex();
     super._update(from, to, value);
+  }
+
+  /**
+   * @dev Override `ERC4626._deposit`
+   * @dev Applies a scheduled update that is already effective.
+   */
+  function _deposit(
+    address caller,
+    address receiver,
+    uint256 assets,
+    uint256 shares
+  ) internal override {
+    _applyPendingTargetRate();
+    super._deposit({caller: caller, receiver: receiver, assets: assets, shares: shares});
+  }
+
+  /**
+   * @dev Override `ERC4626._withdraw`
+   * @dev Applies a scheduled update that is already effective.
+   */
+  function _withdraw(
+    address caller,
+    address receiver,
+    address owner,
+    uint256 assets,
+    uint256 shares
+  ) internal override {
+    _applyPendingTargetRate();
+    super._withdraw({
+      caller: caller,
+      receiver: receiver,
+      owner: owner,
+      assets: assets,
+      shares: shares
+    });
+  }
+
+  /**
+   * @dev Applies the scheduled update if it is effective, checkpointing the yield index at its effective timestamp.
+   */
+  function _applyPendingTargetRate() internal {
+    (uint120 index, uint40 timestamp, uint16 rate, bool pendingDue) = _getCheckpoint();
+    if (!pendingDue) return;
+
+    _setCheckpoint(index, timestamp, rate);
+    emit YieldUpdated(index, rate, timestamp);
+  }
+
+  /**
+   * @dev Clears the scheduled update.
+   */
+  function _cancelPendingTargetRate() internal {
+    sGhoStorage storage $ = _getSGhoStorage();
+    uint40 effectiveAt = $.pendingRateEffectiveAt;
+    uint16 rate = $.pendingTargetRate;
+    $.pendingRateEffectiveAt = 0;
+    $.pendingTargetRate = 0;
+    emit PendingTargetRateCancelled(rate, effectiveAt);
+  }
+
+  /**
+   * @dev Writes the checkpoint and clears the scheduled update.
+   * @param index The yield index at the checkpoint, expressed in RAY.
+   * @param timestamp The checkpoint timestamp.
+   * @param rate The target rate, in basis points.
+   */
+  function _setCheckpoint(uint120 index, uint40 timestamp, uint16 rate) internal {
+    sGhoStorage storage $ = _getSGhoStorage();
+    $.yieldIndex = index;
+    $.lastUpdate = timestamp;
+    $.targetRate = rate;
+    $.pendingRateEffectiveAt = 0;
+    $.pendingTargetRate = 0;
   }
 
   /**
@@ -276,11 +391,7 @@ contract sGho is
   }
 
   /**
-   * @notice Converts a GHO asset amount to a sGHO share amount based on the current yield index.
-   * @dev Overrides the standard ERC4626 implementation to use the custom yield-based conversion.
-   * @param assets The amount of GHO assets.
-   * @param rounding The rounding direction to use.
-   * @return The corresponding amount of sGHO shares.
+   * @dev Override `ERC4626._convertToShares` to convert at the current yield index.
    */
   function _convertToShares(
     uint256 assets,
@@ -288,61 +399,111 @@ contract sGho is
   ) internal view virtual override returns (uint256) {
     uint256 currentYieldIndex = _getCurrentYieldIndex();
     if (currentYieldIndex == 0) return 0;
-    return assets.mulDiv(RAY, currentYieldIndex, rounding);
+    return assets.mulDiv(WadRayMath.RAY, currentYieldIndex, rounding);
   }
 
   /**
-   * @notice Converts a sGHO share amount to a GHO asset amount based on the current yield index.
-   * @dev Overrides the standard ERC4626 implementation to use the custom yield-based conversion.
-   * @param shares The amount of sGHO shares.
-   * @param rounding The rounding direction to use.
-   * @return The corresponding amount of GHO assets.
+   * @dev Override `ERC4626._convertToAssets` to convert at the current yield index.
    */
   function _convertToAssets(
     uint256 shares,
     Math.Rounding rounding
   ) internal view virtual override returns (uint256) {
     uint256 currentYieldIndex = _getCurrentYieldIndex();
-    return shares.mulDiv(currentYieldIndex, RAY, rounding);
+    return shares.mulDiv(currentYieldIndex, WadRayMath.RAY, rounding);
   }
 
   /**
-   * @notice Calculates the current yield index, including yield accrued since the last update.
-   * @dev This is a view function and does not modify state. It's used for previews.
-   * The interest calculation is linear within each update period, but compounds across multiple updates.
-   * Formula: newIndex = oldIndex * (1 + rate * time)
-   * Uses SafeCast to prevent overflow when casting to uint176. If overflow occurs, the transaction will revert
-   * instead of silently wrapping, protecting user rewards.
-   * @return The current yield index.
+   * @dev Returns the checkpoint, accounting for a scheduled update that is effective but not yet applied.
+   * @return index The yield index at the checkpoint, expressed in RAY.
+   * @return timestamp The checkpoint timestamp.
+   * @return rate The target rate, in basis points.
+   * @return pendingDue True if a scheduled update is accounted for.
    */
-  function _getCurrentYieldIndex() internal view returns (uint176) {
+  function _getCheckpoint() internal view returns (uint120, uint40, uint16, bool) {
     sGhoStorage storage $ = _getSGhoStorage();
-    if ($.ratePerSecond == 0) return $.yieldIndex;
-
-    uint256 timeSinceLastUpdate = block.timestamp - $.lastUpdate;
-    if (timeSinceLastUpdate == 0) return $.yieldIndex;
-
-    // Linear interest calculation for this update period: newIndex = oldIndex * (1 + rate * time)
-    // True compounding occurs through multiple updates as each update builds on the previous index
-    uint256 accumulatedRate = $.ratePerSecond * timeSinceLastUpdate;
-    uint256 growthFactor = RAY + accumulatedRate;
-
-    return (($.yieldIndex * growthFactor) / RAY).toUint176();
+    uint40 effectiveAt = $.pendingRateEffectiveAt;
+    if (effectiveAt != 0 && block.timestamp >= effectiveAt) {
+      uint120 index = _accrueYieldIndex({
+        index: $.yieldIndex,
+        rate: $.targetRate,
+        fromTimestamp: $.lastUpdate,
+        toTimestamp: effectiveAt
+      });
+      return (index, effectiveAt, $.pendingTargetRate, true);
+    }
+    return ($.yieldIndex, $.lastUpdate, $.targetRate, false);
   }
 
   /**
-   * @notice Updates the yield index to accrue yield up to the current timestamp.
-   * @dev This function modifies state and is called before any operation that depends on the yield index.
-   * Uses SafeCast to prevent overflow when casting to uint176. If overflow occurs, the transaction will revert
-   * instead of silently wrapping, protecting user rewards.
+   * @dev Calculates the current yield index, including yield accrued since the last checkpoint.
+   * @return The current yield index, expressed in RAY.
    */
-  function _updateYieldIndex() internal {
-    sGhoStorage storage $ = _getSGhoStorage();
-    if ($.lastUpdate != block.timestamp) {
-      uint176 newYieldIndex = _getCurrentYieldIndex();
-      $.yieldIndex = newYieldIndex;
-      $.lastUpdate = uint64(block.timestamp);
-      emit ExchangeRateUpdated(block.timestamp, newYieldIndex);
+  function _getCurrentYieldIndex() internal view returns (uint120) {
+    (uint120 index, uint40 timestamp, uint16 rate, ) = _getCheckpoint();
+    return
+      _accrueYieldIndex({
+        index: index,
+        rate: rate,
+        fromTimestamp: timestamp,
+        toTimestamp: block.timestamp
+      });
+  }
+
+  /**
+   * @dev Calculates `index * (1 + rate / year) ^ (toTimestamp - fromTimestamp)`.
+   * @param index The yield index at `fromTimestamp`, expressed in RAY.
+   * @param rate The annual rate, in basis points.
+   * @param fromTimestamp The timestamp to accrue from.
+   * @param toTimestamp The timestamp to accrue to.
+   * @return The yield index at `toTimestamp`, expressed in RAY.
+   */
+  function _accrueYieldIndex(
+    uint120 index,
+    uint16 rate,
+    uint40 fromTimestamp,
+    uint256 toTimestamp
+  ) internal pure returns (uint120) {
+    if (rate == 0) return index;
+
+    uint256 growthFactor = _calculateCompoundedInterest({
+      rate: (uint256(rate) * WadRayMath.RAY) / PercentageMath.PERCENTAGE_FACTOR,
+      lastUpdateTimestamp: fromTimestamp,
+      currentTimestamp: toTimestamp
+    });
+    return uint256(index).mulDiv(growthFactor, WadRayMath.RAY).toUint120();
+  }
+
+  /**
+   * @notice Compounds `rate / year` every second from `lastUpdateTimestamp` to `currentTimestamp`.
+   * @dev Computes `(RAY + rate / year) ^ elapsed` in RAY by binary exponentiation, rounding every product down.
+   * @dev It reverts if `rate * elapsed / year` exceeds `MAX_ACCRUAL_EXPONENT`, which bounds every product below `2^256`.
+   * @param rate The annual rate, in RAY.
+   * @param lastUpdateTimestamp The timestamp to accrue from.
+   * @param currentTimestamp The timestamp to accrue to.
+   * @return result The growth factor between the two timestamps, in RAY.
+   */
+  function _calculateCompoundedInterest(
+    uint256 rate,
+    uint40 lastUpdateTimestamp,
+    uint256 currentTimestamp
+  ) internal pure returns (uint256 result) {
+    uint256 elapsed = currentTimestamp - uint256(lastUpdateTimestamp);
+    if ((rate * elapsed) / MathUtils.SECONDS_PER_YEAR > MAX_ACCRUAL_EXPONENT * WadRayMath.RAY) {
+      revert YieldIndexOverflow();
+    }
+
+    result = WadRayMath.RAY;
+    if (elapsed == 0) return result;
+
+    uint256 base = WadRayMath.RAY + rate / MathUtils.SECONDS_PER_YEAR;
+    unchecked {
+      while (true) {
+        if (elapsed & 1 != 0) result = (result * base) / WadRayMath.RAY;
+        elapsed >>= 1;
+        if (elapsed == 0) return result;
+        base = (base * base) / WadRayMath.RAY;
+      }
     }
   }
 }
