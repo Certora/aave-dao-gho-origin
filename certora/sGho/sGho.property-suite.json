@@ -3,6 +3,7 @@
     "path": "src/contracts/sgho/sGho.sol",
     "name": "sGho"
   },
+  "component": "sGho",
   "properties": [
     {
       "id": "indexIndependentOfUserActions",
@@ -120,14 +121,14 @@
       "id": "quotedWithdrawalSucceeds",
       "title": "quotedWithdrawalSucceeds",
       "description": "While the vault is open, an authorized caller can withdraw any amount up to maxWithdraw. (Spec: exitLimits.)",
-      "sort": "liveness_property",
+      "sort": "safety_property",
       "component": "Supply Cap and Exit Limits"
     },
     {
       "id": "quotedRedemptionSucceeds",
       "title": "quotedRedemptionSucceeds",
       "description": "While the vault is open, an authorized caller can redeem any number of shares up to maxRedeem. (Spec: exitLimits.)",
-      "sort": "liveness_property",
+      "sort": "safety_property",
       "component": "Supply Cap and Exit Limits"
     },
     {

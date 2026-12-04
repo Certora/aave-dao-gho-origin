@@ -3,6 +3,7 @@
     "path": "src/contracts/misc/sGhoSteward.sol",
     "name": "sGhoSteward"
   },
+  "component": "sGhoSteward",
   "properties": [
     {
       "id": "onlyRoleHolderCalls",
