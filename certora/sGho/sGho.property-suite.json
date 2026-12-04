@@ -3,172 +3,167 @@
     "path": "src/contracts/sgho/sGho.sol",
     "name": "sGho"
   },
-  "property_set": {
-    "contract_name": "sGho",
-    "components": [
-      {
-        "name": "Yield Index and Rate Schedule",
-        "properties": [
-          {
-            "title": "indexIndependentOfUserActions",
-            "sort": "safety_property",
-            "description": "A user action (deposit, mint, withdraw, redeem, transfer, approve, permit) does not change the yield index read at any later time. (Spec: sGhoYieldIndex.)",
-            "rank": 1
-          },
-          {
-            "title": "cancellingEqualsNeverScheduling",
-            "sort": "safety_property",
-            "description": "When no update is pending, scheduling a future rate and cancelling it before it starts leaves a later index read unchanged: the read reverts in the same cases and returns the same value. (Spec: sGhoYieldIndex.)",
-            "rank": 2
-          },
-          {
-            "title": "noCallDropsEffectiveUpdate",
-            "sort": "safety_property",
-            "description": "No call drops an update that is already in effect. The rate in force, its start time and its starting index change only when setTargetRate takes effect in the same block. An immediate rate change starts from the index accrued up to now. (Spec: sGhoYieldIndex.)",
-            "rank": 3
-          },
-          {
-            "title": "cancelRevertsOnlyWithoutRoleOrPending",
-            "sort": "safety_property",
-            "description": "cancelPendingTargetRate reverts if and only if the caller lacks RATE_CANCELLER_ROLE, no update is still pending, or ETH is attached. (Spec: sGhoYieldIndex.)",
-            "rank": 4
-          },
-          {
-            "title": "indexMonotoneInTime",
-            "sort": "safety_property",
-            "description": "For a fixed state, a later read of the yield index never returns less than an earlier read, including across a scheduled rate change. (Spec: indexMonotone.)",
-            "rank": 5
-          },
-          {
-            "title": "indexUnchangedAcrossCalls",
-            "sort": "safety_property",
-            "description": "At a fixed timestamp, no call except initialize changes the yield index, including a rate change. With indexMonotoneInTime, the index never falls across any sequence of calls. (Spec: indexMonotone.)",
-            "rank": 6
-          }
-        ]
-      },
-      {
-        "name": "Index Accrual",
-        "properties": [
-          {
-            "title": "scaledIndexMatchesGrowth",
-            "sort": "safety_property",
-            "description": "The new index equals the old index times the growth factor divided by RAY, rounded down. Accrual reverts only if the growth computation fails or the result overflows uint120. (Spec: accrualScaling.)",
-            "rank": 7
-          },
-          {
-            "title": "accrualNeverLowersIndex",
-            "sort": "safety_property",
-            "description": "With a growth factor of at least RAY, accrual never lowers the index and keeps a zero index at zero. (Spec: accrualScaling.)",
-            "rank": 8
-          },
-          {
-            "title": "zeroRatePreservesIndex",
-            "sort": "safety_property",
-            "description": "With a zero rate, accrual returns the starting index for any elapsed time. (Spec: accrualScaling.)",
-            "rank": 9
-          }
-        ]
-      },
-      {
-        "name": "Checkpoint State",
-        "properties": [
-          {
-            "title": "lastUpdateNotInFuture",
-            "sort": "invariant",
-            "description": "The stored checkpoint time is never later than the time at which it is read. (Spec: invariant.)",
-            "rank": 10
-          },
-          {
-            "title": "ratesBounded",
-            "sort": "invariant",
-            "description": "The stored current rate and the stored scheduled rate never exceed MAX_SAFE_RATE. (Spec: invariant.)",
-            "rank": 11
-          },
-          {
-            "title": "pendingScheduleConsistent",
-            "sort": "invariant",
-            "description": "A pending rate change starts strictly after the checkpoint. Both pending fields are zero when no change is scheduled. (Spec: invariant.)",
-            "rank": 12
-          },
-          {
-            "title": "yieldIndexAtLeastRay",
-            "sort": "invariant",
-            "description": "The stored yield index is either zero, as in a fresh proxy, or at least RAY. (Spec: invariant.)",
-            "rank": 13
-          }
-        ]
-      },
-      {
-        "name": "Supply Cap and Exit Limits",
-        "properties": [
-          {
-            "title": "entryRespectsSupplyCap",
-            "sort": "safety_property",
-            "description": "A deposit or mint that starts within the supply cap finishes within it. Above the cap, only a zero-size entry can succeed. (Spec: invariant.)",
-            "rank": 14
-          },
-          {
-            "title": "maxWithdrawQuotesAvailableAssets",
-            "sort": "safety_property",
-            "description": "While the vault is open, maxWithdraw returns the owner's rounded-down claim, capped at the GHO the vault holds. (Spec: exitLimits.)",
-            "rank": 15
-          },
-          {
-            "title": "maxRedeemQuotesAvailableShares",
-            "sort": "safety_property",
-            "description": "While the vault is open, maxRedeem returns the owner's shares, capped at the shares the vault's GHO can cover. (Spec: exitLimits.)",
-            "rank": 16
-          },
-          {
-            "title": "quotedWithdrawalSucceeds",
-            "sort": "liveness_property",
-            "description": "While the vault is open, an authorized caller can withdraw any amount up to maxWithdraw. (Spec: exitLimits.)",
-            "rank": 17
-          },
-          {
-            "title": "quotedRedemptionSucceeds",
-            "sort": "liveness_property",
-            "description": "While the vault is open, an authorized caller can redeem any number of shares up to maxRedeem. (Spec: exitLimits.)",
-            "rank": 18
-          }
-        ]
-      },
-      {
-        "name": "Payouts and Solvency",
-        "properties": [
-          {
-            "title": "vaultBalanceTransitions",
-            "sort": "safety_property",
-            "description": "Only withdraw and redeem can lower the vault's GHO balance. (Spec: payout.)",
-            "rank": 19
-          },
-          {
-            "title": "withdrawBurnsExactShares",
-            "sort": "safety_property",
-            "description": "A withdrawal burns from the owner the fewest shares that cover the requested GHO. (Spec: payout.)",
-            "rank": 20
-          },
-          {
-            "title": "redeemBurnsExactShares",
-            "sort": "safety_property",
-            "description": "A redemption burns the requested shares from the owner and pays their value rounded down. (Spec: payout.)",
-            "rank": 21
-          },
-          {
-            "title": "userFlowPreservesFunding",
-            "sort": "safety_property",
-            "description": "A successful deposit, mint, withdrawal or redemption never reduces the vault's GHO balance minus totalAssets. (Spec: rounding.)",
-            "rank": 22
-          },
-          {
-            "title": "noFrontRunning",
-            "sort": "attack_vector",
-            "description": "An earlier user action does not change what a later user pays or receives, when the later call succeeds in both cases. (Spec: frontRunning.)",
-            "rank": 23
-          }
-        ]
-      }
-    ]
-  }
+  "properties": [
+    {
+      "id": "indexIndependentOfUserActions",
+      "title": "indexIndependentOfUserActions",
+      "description": "A user action (deposit, mint, withdraw, redeem, transfer, approve, permit) does not change the yield index read at any later time. (Spec: sGhoYieldIndex.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "cancellingEqualsNeverScheduling",
+      "title": "cancellingEqualsNeverScheduling",
+      "description": "When no update is pending, scheduling a future rate and cancelling it before it starts leaves a later index read unchanged: the read reverts in the same cases and returns the same value. (Spec: sGhoYieldIndex.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "noCallDropsEffectiveUpdate",
+      "title": "noCallDropsEffectiveUpdate",
+      "description": "No call drops an update that is already in effect. The rate in force, its start time and its starting index change only when setTargetRate takes effect in the same block. An immediate rate change starts from the index accrued up to now. (Spec: sGhoYieldIndex.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "cancelRevertsOnlyWithoutRoleOrPending",
+      "title": "cancelRevertsOnlyWithoutRoleOrPending",
+      "description": "cancelPendingTargetRate reverts if and only if the caller lacks RATE_CANCELLER_ROLE, no update is still pending, or ETH is attached. (Spec: sGhoYieldIndex.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "indexMonotoneInTime",
+      "title": "indexMonotoneInTime",
+      "description": "For a fixed state, a later read of the yield index never returns less than an earlier read, including across a scheduled rate change. (Spec: indexMonotone.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "indexUnchangedAcrossCalls",
+      "title": "indexUnchangedAcrossCalls",
+      "description": "At a fixed timestamp, no call except initialize changes the yield index, including a rate change. With indexMonotoneInTime, the index never falls across any sequence of calls. (Spec: indexMonotone.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "scaledIndexMatchesGrowth",
+      "title": "scaledIndexMatchesGrowth",
+      "description": "The new index equals the old index times the growth factor divided by RAY, rounded down. Accrual reverts only if the growth computation fails or the result overflows uint120. (Spec: accrualScaling.)",
+      "sort": "safety_property",
+      "component": "Index Accrual"
+    },
+    {
+      "id": "accrualNeverLowersIndex",
+      "title": "accrualNeverLowersIndex",
+      "description": "With a growth factor of at least RAY, accrual never lowers the index and keeps a zero index at zero. (Spec: accrualScaling.)",
+      "sort": "safety_property",
+      "component": "Index Accrual"
+    },
+    {
+      "id": "zeroRatePreservesIndex",
+      "title": "zeroRatePreservesIndex",
+      "description": "With a zero rate, accrual returns the starting index for any elapsed time. (Spec: accrualScaling.)",
+      "sort": "safety_property",
+      "component": "Index Accrual"
+    },
+    {
+      "id": "lastUpdateNotInFuture",
+      "title": "lastUpdateNotInFuture",
+      "description": "The stored checkpoint time is never later than the time at which it is read. (Spec: invariant.)",
+      "sort": "invariant",
+      "component": "Checkpoint State"
+    },
+    {
+      "id": "ratesBounded",
+      "title": "ratesBounded",
+      "description": "The stored current rate and the stored scheduled rate never exceed MAX_SAFE_RATE. (Spec: invariant.)",
+      "sort": "invariant",
+      "component": "Checkpoint State"
+    },
+    {
+      "id": "pendingScheduleConsistent",
+      "title": "pendingScheduleConsistent",
+      "description": "A pending rate change starts strictly after the checkpoint. Both pending fields are zero when no change is scheduled. (Spec: invariant.)",
+      "sort": "invariant",
+      "component": "Checkpoint State"
+    },
+    {
+      "id": "yieldIndexAtLeastRay",
+      "title": "yieldIndexAtLeastRay",
+      "description": "The stored yield index is either zero, as in a fresh proxy, or at least RAY. (Spec: invariant.)",
+      "sort": "invariant",
+      "component": "Checkpoint State"
+    },
+    {
+      "id": "entryRespectsSupplyCap",
+      "title": "entryRespectsSupplyCap",
+      "description": "A deposit or mint that starts within the supply cap finishes within it. Above the cap, only a zero-size entry can succeed. (Spec: invariant.)",
+      "sort": "safety_property",
+      "component": "Supply Cap and Exit Limits"
+    },
+    {
+      "id": "maxWithdrawQuotesAvailableAssets",
+      "title": "maxWithdrawQuotesAvailableAssets",
+      "description": "While the vault is open, maxWithdraw returns the owner's rounded-down claim, capped at the GHO the vault holds. (Spec: exitLimits.)",
+      "sort": "safety_property",
+      "component": "Supply Cap and Exit Limits"
+    },
+    {
+      "id": "maxRedeemQuotesAvailableShares",
+      "title": "maxRedeemQuotesAvailableShares",
+      "description": "While the vault is open, maxRedeem returns the owner's shares, capped at the shares the vault's GHO can cover. (Spec: exitLimits.)",
+      "sort": "safety_property",
+      "component": "Supply Cap and Exit Limits"
+    },
+    {
+      "id": "quotedWithdrawalSucceeds",
+      "title": "quotedWithdrawalSucceeds",
+      "description": "While the vault is open, an authorized caller can withdraw any amount up to maxWithdraw. (Spec: exitLimits.)",
+      "sort": "liveness_property",
+      "component": "Supply Cap and Exit Limits"
+    },
+    {
+      "id": "quotedRedemptionSucceeds",
+      "title": "quotedRedemptionSucceeds",
+      "description": "While the vault is open, an authorized caller can redeem any number of shares up to maxRedeem. (Spec: exitLimits.)",
+      "sort": "liveness_property",
+      "component": "Supply Cap and Exit Limits"
+    },
+    {
+      "id": "vaultBalanceTransitions",
+      "title": "vaultBalanceTransitions",
+      "description": "Only withdraw and redeem can lower the vault's GHO balance. (Spec: payout.)",
+      "sort": "safety_property",
+      "component": "Payouts and Solvency"
+    },
+    {
+      "id": "withdrawBurnsExactShares",
+      "title": "withdrawBurnsExactShares",
+      "description": "A withdrawal burns from the owner the fewest shares that cover the requested GHO. (Spec: payout.)",
+      "sort": "safety_property",
+      "component": "Payouts and Solvency"
+    },
+    {
+      "id": "redeemBurnsExactShares",
+      "title": "redeemBurnsExactShares",
+      "description": "A redemption burns the requested shares from the owner and pays their value rounded down. (Spec: payout.)",
+      "sort": "safety_property",
+      "component": "Payouts and Solvency"
+    },
+    {
+      "id": "userFlowPreservesFunding",
+      "title": "userFlowPreservesFunding",
+      "description": "A successful deposit, mint, withdrawal or redemption never reduces the vault's GHO balance minus totalAssets. (Spec: rounding.)",
+      "sort": "safety_property",
+      "component": "Payouts and Solvency"
+    },
+    {
+      "id": "noFrontRunning",
+      "title": "noFrontRunning",
+      "description": "An earlier user action does not change what a later user pays or receives, when the later call succeeds in both cases. (Spec: frontRunning.)",
+      "sort": "attack_vector",
+      "component": "Payouts and Solvency"
+    }
+  ]
 }
