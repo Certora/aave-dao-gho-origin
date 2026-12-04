@@ -1,0 +1,91 @@
+{
+  "contract": {
+    "path": "src/contracts/misc/sGhoSteward.sol",
+    "name": "sGhoSteward"
+  },
+  "property_set": {
+    "contract_name": "sGhoSteward",
+    "components": [
+      {
+        "name": "Access Control",
+        "properties": [
+          {
+            "title": "onlyRoleHolderCalls",
+            "sort": "safety_property",
+            "description": "Each steward entrypoint reverts for a sender without its role: RATE_MANAGER_ROLE for rate calls, SUPPLY_CAP_MANAGER_ROLE for setSupplyCap, FUNDING_MANAGER_ROLE for the three funding routes, DEFAULT_ADMIN_ROLE for the rest.",
+            "rank": 1
+          },
+          {
+            "title": "entrypointMovesOnlyItsParameter",
+            "sort": "safety_property",
+            "description": "Only setSupplyCap changes the sGho supply cap. Only setTargetRate and cancelTargetRate change the pending rate schedule. No steward call changes the rate in force at once.",
+            "rank": 2
+          }
+        ]
+      },
+      {
+        "name": "Rate Updates",
+        "properties": [
+          {
+            "title": "rateChangeIsDelayed",
+            "sort": "safety_property",
+            "description": "A successful setTargetRate schedules the requested rate at a time at least block.timestamp + MINIMUM_RATE_DELAY (5 days). The rate in force does not change in the call.",
+            "rank": 3
+          },
+          {
+            "title": "unchangedRateReverts",
+            "sort": "safety_property",
+            "description": "Scheduling the rate that is already in force reverts.",
+            "rank": 4
+          }
+        ]
+      },
+      {
+        "name": "Supply Cap Updates",
+        "properties": [
+          {
+            "title": "supplyCapChangeIsBounded",
+            "sort": "safety_property",
+            "description": "A successful setSupplyCap stores the new cap, changes it by at most 100% of the old cap, happens at least MINIMUM_SUPPLY_CAP_DELAY (36 hours) after the last update, and records the update time. When the cap is 0, no change is allowed.",
+            "rank": 5
+          }
+        ]
+      },
+      {
+        "name": "Funding",
+        "properties": [
+          {
+            "title": "fundingRespectsLimits",
+            "sort": "safety_property",
+            "description": "Each funding route (fundSGho, fundSGhoFromAToken, fundSGhoFromVault) sends at most maxFundingAmount, at least MINIMUM_FUNDING_DELAY (1 day) after the last funding, records the funding time, raises the sGho GHO balance by at least the amount, and leaves none of the source token on the steward.",
+            "rank": 6
+          },
+          {
+            "title": "delaysMoveOnlyOnUpdate",
+            "sort": "safety_property",
+            "description": "Only setSupplyCap moves the supply cap timestamp, only a funding route moves the funding timestamp, and only setMaxFundingAmount moves maxFundingAmount. All three funding routes share one timestamp.",
+            "rank": 7
+          },
+          {
+            "title": "zeroFundingReverts",
+            "sort": "safety_property",
+            "description": "A funding of zero reverts on every route.",
+            "rank": 8
+          },
+          {
+            "title": "invalidFundingSourceReverts",
+            "sort": "safety_property",
+            "description": "fundSGhoFromVault reverts for a vault that is sGho or whose asset is not GHO. fundSGhoFromAToken reverts for an aToken that is not the GHO aToken of its Pool.",
+            "rank": 9
+          },
+          {
+            "title": "setMaxFundingAmountStoresValue",
+            "sort": "safety_property",
+            "description": "A successful setMaxFundingAmount stores the new value.",
+            "rank": 10
+          }
+        ]
+      }
+    ]
+  }
+}
