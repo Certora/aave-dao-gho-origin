@@ -43,6 +43,7 @@ persistent ghost accrueG(uint120, uint16, uint40, uint256) returns uint120 {
 definition RAY() returns mathint = 10 ^ 27;
 
 /// The stored checkpoint cannot be later than the time it is read.
+/// @property lastUpdateNotInFuture
 invariant lastUpdateNotInFuture(env e)
     storedLastUpdate() <= e.block.timestamp
     filtered { f -> !f.isPure }
@@ -54,11 +55,13 @@ invariant lastUpdateNotInFuture(env e)
     }
 
 /// The stored current and scheduled rates never exceed MAX_SAFE_RATE.
+/// @property ratesBounded
 invariant ratesBounded()
     storedTargetRate() <= MAX_SAFE_RATE() && storedPendingTargetRate() <= MAX_SAFE_RATE()
     filtered { f -> !f.isPure }
 
 /// A pending change starts strictly after the checkpoint, and both pending fields are zero when no change is scheduled.
+/// @property pendingScheduleConsistent
 invariant pendingScheduleConsistent()
     (storedPendingRateEffectiveAt() == 0 || storedPendingRateEffectiveAt() > storedLastUpdate())
     && (storedPendingRateEffectiveAt() == 0 => storedPendingTargetRate() == 0)
@@ -74,6 +77,7 @@ invariant pendingScheduleConsistent()
     }
 
 /// The stored index is either zero, as in a fresh proxy, or at least RAY.
+/// @property yieldIndexAtLeastRay
 invariant yieldIndexAtLeastRay()
     storedYieldIndex() == 0 || storedYieldIndex() >= RAY()
     filtered { f -> !f.isPure }
@@ -84,6 +88,7 @@ function outstandingAssets(env e) returns mathint {
 }
 
 /// An entry that starts within the cap must finish within it. Above the cap, only a zero-size entry may succeed.
+/// @property entryRespectsSupplyCap
 rule entryRespectsSupplyCap(method f, env e, uint256 amount, address receiver)
 filtered {
     f -> f.selector == sig:deposit(uint256,address).selector

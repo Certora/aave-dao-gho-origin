@@ -75,6 +75,7 @@ function roleFor(method f) returns bytes32 {
 }
 
 /// Each steward entrypoint reverts for a sender without its role. The admin holds no manager role by default.
+/// @property onlyRoleHolderCalls
 rule onlyRoleHolderCalls(method f, env e, calldataarg args) filtered { f -> !f.isView && !isRoleManagement(f) } {
     bool authorized = hasRole(roleFor(f), e.msg.sender);
 
@@ -84,6 +85,7 @@ rule onlyRoleHolderCalls(method f, env e, calldataarg args) filtered { f -> !f.i
 }
 
 /// A steward rate update is scheduled at least MINIMUM_RATE_DELAY ahead and leaves the current rate unchanged.
+/// @property rateChangeIsDelayed
 rule rateChangeIsDelayed(env e, uint16 rate, uint40 effectiveAt) {
     uint16 rateBefore = sgho.targetRate(e);
 
@@ -95,6 +97,7 @@ rule rateChangeIsDelayed(env e, uint16 rate, uint40 effectiveAt) {
 }
 
 /// A steward supply cap update changes the cap by at most 100%, and only after MINIMUM_SUPPLY_CAP_DELAY.
+/// @property supplyCapChangeIsBounded
 rule supplyCapChangeIsBounded(env e, uint256 cap) {
     mathint capBefore = sgho.supplyCap();
     mathint lastUpdate = getLastSupplyCapUpdateTimestamp();
@@ -109,6 +112,7 @@ rule supplyCapChangeIsBounded(env e, uint256 cap) {
 
 /// Each funding route sends at most maxFundingAmount, only after MINIMUM_FUNDING_DELAY,
 /// gives sGho at least the amount, and returns all of the source token to the collector.
+/// @property fundingRespectsLimits
 rule fundingRespectsLimits(method f, env e, uint256 amount) filtered { f -> isFunding(f) } {
     require COLLECTOR() != currentContract, "the collector is a separate contract";
     mathint maxAmount = getMaxFundingAmount();
@@ -137,6 +141,7 @@ rule fundingRespectsLimits(method f, env e, uint256 amount) filtered { f -> isFu
 
 /// Only setSupplyCap moves the supply cap delay, only a funding moves the funding delay,
 /// and only setMaxFundingAmount moves the funding limit.
+/// @property delaysMoveOnlyOnUpdate
 rule delaysMoveOnlyOnUpdate(method f, env e, calldataarg args) filtered { f -> !f.isView } {
     uint256 capTime = getLastSupplyCapUpdateTimestamp();
     uint256 fundingTime = getLastFundingTimestamp();
@@ -151,6 +156,7 @@ rule delaysMoveOnlyOnUpdate(method f, env e, calldataarg args) filtered { f -> !
 }
 
 /// A funding of zero reverts on every route.
+/// @property zeroFundingReverts
 rule zeroFundingReverts(method f, env e, address source) filtered { f -> isFunding(f) } {
     if (f.selector == sig:fundSGho(uint256).selector) {
         fundSGho@withrevert(e, 0);
@@ -164,6 +170,7 @@ rule zeroFundingReverts(method f, env e, address source) filtered { f -> isFundi
 }
 
 /// Scheduling the current rate again reverts.
+/// @property unchangedRateReverts
 rule unchangedRateReverts(env e, uint40 effectiveAt) {
     uint16 currentRate = sgho.targetRate(e);
 
@@ -173,6 +180,7 @@ rule unchangedRateReverts(env e, uint40 effectiveAt) {
 }
 
 // Calling setMaxFundingAmount stores the new value.
+/// @property setMaxFundingAmountStoresValue
 rule setMaxFundingAmountStoresValue(env e, uint256 newMax) {
     
     setMaxFundingAmount(e, newMax);
@@ -181,6 +189,7 @@ rule setMaxFundingAmountStoresValue(env e, uint256 newMax) {
 }
 
 /// A vault that is sGho or does not hold GHO, or an aToken that is not the GHO aToken of its Pool, reverts.
+/// @property invalidFundingSourceReverts
 rule invalidFundingSourceReverts(env e, address vault, address aToken, uint256 amount, bool fromVault) {
     if (fromVault) {
         require vault == sgho || assetOf(vault) != gho, "the vault is not a valid GHO source";
@@ -194,6 +203,7 @@ rule invalidFundingSourceReverts(env e, address vault, address aToken, uint256 a
 }
 
 // Calling an entrypoint moves only its parameter.
+/// @property entrypointMovesOnlyItsParameter
 rule entrypointMovesOnlyItsParameter(method f, env e, calldataarg args)
     filtered { f -> !f.isView && !isFunding(f) } 
 {

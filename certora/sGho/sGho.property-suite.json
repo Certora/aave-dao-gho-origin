@@ -3,7 +3,10 @@
     "path": "src/contracts/sgho/sGho.sol",
     "name": "sGho"
   },
-  "component": "sGho",
+  "component": {
+    "name": "sGho",
+    "description": "The sGHO savings vault: share accounting, the yield index, accrual, the supply cap, and exits."
+  },
   "properties": [
     {
       "id": "indexIndependentOfUserActions",
@@ -30,6 +33,13 @@
       "id": "cancelRevertsOnlyWithoutRoleOrPending",
       "title": "cancelRevertsOnlyWithoutRoleOrPending",
       "description": "cancelPendingTargetRate reverts if and only if the caller lacks RATE_CANCELLER_ROLE, no update is still pending, or ETH is attached. (Spec: sGhoYieldIndex.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "roundedProductKeepsOrder",
+      "title": "roundedProductKeepsOrder",
+      "description": "For nonnegative x, y, and base with x at most y, (x * base) / RAY never rounds down above (y * base) / RAY. (Spec: indexMonotone.)",
       "sort": "safety_property",
       "component": "Yield Index and Rate Schedule"
     },

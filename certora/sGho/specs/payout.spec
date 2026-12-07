@@ -44,6 +44,7 @@ persistent ghost accruedIndex(uint120, uint16, uint40, uint256) returns uint120;
 definition RAY() returns mathint = 10 ^ 27;
 
 /// Only a withdrawal or redemption may reduce the vault's GHO balance.
+/// @property vaultBalanceTransitions
 rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> !f.isView && !f.isPure } {
     // A fresh proxy has no asset until initialize runs.
     require asset() == gho || f.selector == sig:initialize(address,uint40,address,uint120,uint40,uint16).selector;
@@ -60,6 +61,7 @@ rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> 
 }
 
 /// A withdrawal burns from the owner the fewest shares that cover the requested GHO.
+/// @property withdrawBurnsExactShares
 rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address owner) {
     require asset() == gho;
     
@@ -78,6 +80,7 @@ rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address o
 }
 
 /// A redemption burns the requested shares from the owner and returns their value rounded down.
+/// @property redeemBurnsExactShares
 rule redeemBurnsExactShares(env e, uint256 shares, address receiver, address owner) {
     require asset() == gho;
     mathint index = currentYieldIndex(e);

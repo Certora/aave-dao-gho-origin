@@ -40,6 +40,7 @@ function vaultSurplus(env e) returns mathint {
 }
 
 /// A successful entry or exit can only preserve or improve vault funding.
+/// @property userFlowPreservesFunding
 rule userFlowPreservesFunding(method f, env e, uint256 amount, address receiver, address owner)
 filtered {
     f -> f.selector == sig:deposit(uint256,address).selector

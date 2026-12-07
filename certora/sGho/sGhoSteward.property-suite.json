@@ -3,7 +3,10 @@
     "path": "src/contracts/misc/sGhoSteward.sol",
     "name": "sGhoSteward"
   },
-  "component": "sGhoSteward",
+  "component": {
+    "name": "sGhoSteward",
+    "description": "The steward that schedules sGHO rate changes, updates the supply cap, and funds the vault."
+  },
   "properties": [
     {
       "id": "onlyRoleHolderCalls",

@@ -25,6 +25,7 @@ function modelGrowth(uint256 rate, uint40 start, uint256 end) returns uint256 {
 definition RAY() returns mathint = 10 ^ 27;
 
 /// New index = old index × growth, rounded down. Reverts only if growth fails or the result overflows uint120.
+/// @property scaledIndexMatchesGrowth
 rule scaledIndexMatchesGrowth(uint120 index, uint16 rateBps, uint40 start, uint256 end) {
     require rateBps > 0;
     
@@ -42,6 +43,7 @@ rule scaledIndexMatchesGrowth(uint120 index, uint16 rateBps, uint40 start, uint2
 
 /// With a growth factor of at least RAY, which the z3 script proves, accrual never lowers
 /// the index and keeps a zero index at zero. invariant.spec assumes both as axioms.
+/// @property accrualNeverLowersIndex
 rule accrualNeverLowersIndex(uint120 index, uint16 rateBps, uint40 start, uint256 end) {
     uint256 annualRate = assert_uint256(rateBps * RAY() / 10000);
     require growth(annualRate, start, end) >= RAY(), "z3: the growth factor is at least RAY";
@@ -53,6 +55,7 @@ rule accrualNeverLowersIndex(uint120 index, uint16 rateBps, uint40 start, uint25
 }
 
 /// A zero rate preserves any checkpoint independently of elapsed time or growth computation.
+/// @property zeroRatePreservesIndex
 rule zeroRatePreservesIndex(uint120 index, uint40 start, uint256 end) {
     uint120 actual = accrueYieldIndex@withrevert(index, 0, start, end);
     assert !lastReverted, "zero rate must return";

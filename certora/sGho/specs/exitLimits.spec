@@ -62,6 +62,7 @@ definition cappedFloor(mathint cap, mathint numerator, mathint denominator) retu
     numerator / denominator < cap ? numerator / denominator : cap;
 
 /// An open vault caps the owner's rounded-down claim at its available GHO.
+/// @property maxWithdrawQuotesAvailableAssets
 rule maxWithdrawQuotesAvailableAssets(env e, address owner) {
     require !paused();
     require asset() == gho;
@@ -79,6 +80,7 @@ rule maxWithdrawQuotesAvailableAssets(env e, address owner) {
 }
 
 /// An open vault caps redemptions at the owner's shares and the shares its GHO can cover.
+/// @property maxRedeemQuotesAvailableShares
 rule maxRedeemQuotesAvailableShares(env e, address owner) {
     require !paused();
     require asset() == gho;
@@ -100,6 +102,7 @@ rule maxRedeemQuotesAvailableShares(env e, address owner) {
 }
 
 /// An authorized caller can withdraw up to the quoted maximum while the vault is open.
+/// @property quotedWithdrawalSucceeds
 rule quotedWithdrawalSucceeds(env e, address receiver, address owner, uint256 assets) {
     require asset() == gho;
     require !paused();
@@ -116,6 +119,7 @@ rule quotedWithdrawalSucceeds(env e, address receiver, address owner, uint256 as
 }
 
 /// An authorized caller can redeem up to the quoted share limit while the vault is open.
+/// @property quotedRedemptionSucceeds
 rule quotedRedemptionSucceeds(env e, address receiver, address owner, uint256 shares) {
     require asset() == gho;
     require !paused();

@@ -28,6 +28,7 @@ function victimAction(env e, uint8 op, uint256 amount, address receiver, address
 }
 
 /// Check that an earlier action leaves the user's return amount unchanged when the user's call succeeds in both cases.
+/// @property noFrontRunning
 rule noFrontRunning(method f) filtered { f -> isUserAction(f) } {
 
     env eA; env eV; calldataarg args;

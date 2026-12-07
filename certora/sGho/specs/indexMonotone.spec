@@ -23,6 +23,7 @@ persistent ghost growth(uint256, uint40, uint256) returns uint120 {
 // Lemma : the loop only ever computes `(x * base) / RAY`, rounded down. Multiplying a smaller value by the
 // same base never gives a larger rounded product. With `y == base` this is the step behind the
 // second axiom: a running product that is at most `base` stays at most the next base, `(base * base) / RAY`.
+/// @property roundedProductKeepsOrder
 rule roundedProductKeepsOrder(mathint x, mathint y, mathint base) {
     require 0 <= x && x <= y && base >= 0, "the loop's values are never negative";
 
@@ -30,6 +31,7 @@ rule roundedProductKeepsOrder(mathint x, mathint y, mathint base) {
 }
 
 /// For a fixed state, a later read of the yield index never returns less, including across a scheduled rate change.
+/// @property indexMonotoneInTime
 rule indexMonotoneInTime(env e1, env e2) {
     require e1.block.timestamp <= e2.block.timestamp, "the second read is not before the first";
 
@@ -41,6 +43,7 @@ rule indexMonotoneInTime(env e1, env e2) {
 
 /// At a fixed timestamp, no call except initialize changes the yield index, including a rate change.
 /// With indexMonotoneInTime, the index never falls across any sequence of calls.
+/// @property indexUnchangedAcrossCalls
 rule indexUnchangedAcrossCalls(method f, env e, calldataarg args)
 filtered {
     f -> !f.isView && !f.isPure && f.selector != sig:initialize(address,uint40,address,uint120,uint40,uint16).selector

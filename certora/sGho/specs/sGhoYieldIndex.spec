@@ -37,6 +37,7 @@ definition isUserAction(method f) returns bool =
 
 
 /// A user action does not change the yield index.
+/// @property indexIndependentOfUserActions
 rule indexIndependentOfUserActions(method f) filtered { f -> isUserAction(f) } {
     env e1; env e2; calldataarg args;
     require e2.block.timestamp >= e1.block.timestamp, "the index is read after the action";
@@ -56,6 +57,7 @@ rule indexIndependentOfUserActions(method f) filtered { f -> isUserAction(f) } {
 }
 
 /// Check that scheduling and cancelling a future rate change preserves whether a later index read succeeds and what it returns.
+/// @property cancellingEqualsNeverScheduling
 rule cancellingEqualsNeverScheduling(env schedule, env cancel, env reader, uint16 rate, uint40 effectiveAt) {
     // No scheduled change is still waiting, so setTargetRate does not replace one that cancel cannot restore.
     require storedPendingRateEffectiveAt() <= schedule.block.timestamp;
@@ -76,6 +78,7 @@ rule cancellingEqualsNeverScheduling(env schedule, env cancel, env reader, uint1
 
 /// No call drops an effective update. The rate in force, the time it started and the index at that time
 /// change only when setTargetRate takes effect in the same block.
+/// @property noCallDropsEffectiveUpdate
 rule noCallDropsEffectiveUpdate(method f, env e, calldataarg args, uint16 newRate, uint40 effectiveAt)
 filtered {
     f -> !f.isView && !f.isPure && f.selector != sig:initialize(address,uint40,address,uint120,uint40,uint16).selector
@@ -105,6 +108,7 @@ filtered {
 }
 
 /// cancelPendingTargetRate reverts only without the role, without an update still pending, or with ETH attached.
+/// @property cancelRevertsOnlyWithoutRoleOrPending
 rule cancelRevertsOnlyWithoutRoleOrPending(env e) {
     bool authorized = hasRole(RATE_CANCELLER_ROLE(), e.msg.sender);
     bool stillPending = storedPendingRateEffectiveAt() > e.block.timestamp;
