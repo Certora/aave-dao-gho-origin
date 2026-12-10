@@ -11,14 +11,14 @@
     {
       "id": "onlyRoleHolderCalls",
       "title": "onlyRoleHolderCalls",
-      "description": "Each steward entrypoint reverts for a sender without its role: RATE_MANAGER_ROLE for rate calls, SUPPLY_CAP_MANAGER_ROLE for setSupplyCap, FUNDING_MANAGER_ROLE for the three funding routes, DEFAULT_ADMIN_ROLE for the rest.",
+      "description": "Each steward entrypoint reverts for a sender without its role. The admin holds no manager role by default. RATE_MANAGER_ROLE gates rate calls, SUPPLY_CAP_MANAGER_ROLE gates setSupplyCap, FUNDING_MANAGER_ROLE gates the three funding routes, and DEFAULT_ADMIN_ROLE gates the rest.",
       "sort": "safety_property",
       "component": "Access Control"
     },
     {
       "id": "entrypointMovesOnlyItsParameter",
       "title": "entrypointMovesOnlyItsParameter",
-      "description": "Only setSupplyCap changes the sGho supply cap. Only setTargetRate and cancelTargetRate change the pending rate schedule. No steward call changes the rate in force at once.",
+      "description": "Across successful non-funding calls, only setSupplyCap changes the sGho supply cap. Only setTargetRate or cancelTargetRate changes the stored pending schedule. The current rate at the call timestamp stays unchanged.",
       "sort": "safety_property",
       "component": "Access Control"
     },
@@ -37,16 +37,23 @@
       "component": "Rate Updates"
     },
     {
+      "id": "unchangedSupplyCapReverts",
+      "title": "unchangedSupplyCapReverts",
+      "description": "Setting the current supply cap again reverts.",
+      "sort": "safety_property",
+      "component": "Supply Cap Updates"
+    },
+    {
       "id": "supplyCapChangeIsBounded",
       "title": "supplyCapChangeIsBounded",
-      "description": "A successful setSupplyCap stores the new cap, changes it by at most 100% of the old cap, happens at least MINIMUM_SUPPLY_CAP_DELAY (36 hours) after the last update, and records the update time. When the cap is 0, no change is allowed.",
+      "description": "A successful setSupplyCap stores the new cap and changes it, up or down, by at most MAX_SUPPLY_CAP_PERCENT_CHANGE. The change happens at least MINIMUM_SUPPLY_CAP_DELAY after the last update, and the call records the update time.",
       "sort": "safety_property",
       "component": "Supply Cap Updates"
     },
     {
       "id": "fundingRespectsLimits",
       "title": "fundingRespectsLimits",
-      "description": "Each funding route (fundSGho, fundSGhoFromAToken, fundSGhoFromVault) sends at most maxFundingAmount, at least MINIMUM_FUNDING_DELAY (1 day) after the last funding, records the funding time, raises the sGho GHO balance by at least the amount, and leaves none of the source token on the steward.",
+      "description": "Each funding route sends at most maxFundingAmount, only after MINIMUM_FUNDING_DELAY, gives sGho at least the amount, and returns all of the source token to the collector. fundSGho moves exactly the amount from the collector to sGho.",
       "sort": "safety_property",
       "component": "Funding"
     },

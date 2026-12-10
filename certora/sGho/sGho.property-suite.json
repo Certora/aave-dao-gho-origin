@@ -11,7 +11,7 @@
     {
       "id": "indexIndependentOfUserActions",
       "title": "indexIndependentOfUserActions",
-      "description": "A user action (deposit, mint, withdraw, redeem, transfer, approve, permit) does not change the yield index read at any later time. (Spec: sGhoYieldIndex.)",
+      "description": "A user action (deposit, mint, withdraw, redeem, transfer, approve, permit) does not change the yield index. (Spec: sGhoYieldIndex.)",
       "sort": "safety_property",
       "component": "Yield Index and Rate Schedule"
     },
@@ -37,9 +37,9 @@
       "component": "Yield Index and Rate Schedule"
     },
     {
-      "id": "roundedProductKeepsOrder",
-      "title": "roundedProductKeepsOrder",
-      "description": "For nonnegative x, y, and base with x at most y, (x * base) / RAY never rounds down above (y * base) / RAY. (Spec: indexMonotone.)",
+      "id": "scheduleTimeDoesNotChangeIndex",
+      "title": "scheduleTimeDoesNotChangeIndex",
+      "description": "Scheduling the same rate and effective time at two different times gives the same index at any later time, when the older change is due on every chain or on none when the new one arrives. (Spec: sGhoYieldIndex.)",
       "sort": "safety_property",
       "component": "Yield Index and Rate Schedule"
     },
@@ -53,9 +53,65 @@
     {
       "id": "indexUnchangedAcrossCalls",
       "title": "indexUnchangedAcrossCalls",
-      "description": "At a fixed timestamp, no call except initialize changes the yield index, including a rate change. With indexMonotoneInTime, the index never falls across any sequence of calls. (Spec: indexMonotone.)",
+      "description": "At a fixed timestamp, no call except initialize changes the yield index, including a rate change. With the monotonicity and initialization rules, the index never falls across any sequence of calls once the vault is at SGHO_REVISION. (Spec: indexMonotone.)",
       "sort": "safety_property",
       "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "initializeRevertsOnceInitialized",
+      "title": "initializeRevertsOnceInitialized",
+      "description": "Once the vault is at SGHO_REVISION, initialize always reverts. (Spec: indexMonotone.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "initializedVersionNeverDecreases",
+      "title": "initializedVersionNeverDecreases",
+      "description": "No call lowers the initialized version, so an initialized vault stays initialized. (Spec: indexMonotone.)",
+      "sort": "safety_property",
+      "component": "Yield Index and Rate Schedule"
+    },
+    {
+      "id": "growthMonotoneInTime",
+      "title": "growthMonotoneInTime",
+      "description": "From the same start, a later end never gives a smaller growth factor. Bounded: elapsed below 2^ELAPSED_BITS. (Spec: compoundedInterest.)",
+      "sort": "safety_property",
+      "component": "Compounded Interest"
+    },
+    {
+      "id": "loopIterationKeepsOrder",
+      "title": "loopIterationKeepsOrder",
+      "description": "One iteration of the growth loop keeps RAY <= result <= base, and the run with fewer processed seconds never gets the larger result. The start state, the early return and the absence of overflow are not machine-checked. (Spec: compoundedInterest.)",
+      "sort": "safety_property",
+      "component": "Compounded Interest"
+    },
+    {
+      "id": "zeroElapsedIsRay",
+      "title": "zeroElapsedIsRay",
+      "description": "Over zero elapsed time the growth factor is exactly RAY, for any rate. (Spec: compoundedInterest.)",
+      "sort": "safety_property",
+      "component": "Compounded Interest"
+    },
+    {
+      "id": "growthFitsUint120",
+      "title": "growthFitsUint120",
+      "description": "A call that does not revert returns a growth factor that fits in uint120. Bounded: elapsed below 2^ELAPSED_BITS. (Spec: compoundedInterest.)",
+      "sort": "safety_property",
+      "component": "Compounded Interest"
+    },
+    {
+      "id": "growthRevertConditions",
+      "title": "growthRevertConditions",
+      "description": "The growth call reverts exactly when end is before start, rate * elapsed overflows, or the accrual guard trips. Bounded: elapsed below 2^ELAPSED_BITS when end is not before start. (Spec: compoundedInterest.)",
+      "sort": "safety_property",
+      "component": "Compounded Interest"
+    },
+    {
+      "id": "growthAtLeastRay",
+      "title": "growthAtLeastRay",
+      "description": "A call that does not revert never returns less than RAY, for every elapsed below 2^40. One rule covers elapsed below 512. One rule covers each later band. A rate above a band's base cap must revert. (Spec: compoundedInterest.)",
+      "sort": "safety_property",
+      "component": "Compounded Interest"
     },
     {
       "id": "scaledIndexMatchesGrowth",
@@ -67,7 +123,7 @@
     {
       "id": "accrualNeverLowersIndex",
       "title": "accrualNeverLowersIndex",
-      "description": "With a growth factor of at least RAY, accrual never lowers the index and keeps a zero index at zero. (Spec: accrualScaling.)",
+      "description": "With a growth factor of at least RAY, for every elapsed below 2^40, accrual never lowers the index and keeps a zero index at zero. (Spec: accrualScaling.)",
       "sort": "safety_property",
       "component": "Index Accrual"
     },
@@ -102,7 +158,7 @@
     {
       "id": "yieldIndexAtLeastRay",
       "title": "yieldIndexAtLeastRay",
-      "description": "The stored yield index is either zero, as in a fresh proxy, or at least RAY. (Spec: invariant.)",
+      "description": "An initialized vault (version SGHO_REVISION) stores an index of at least RAY. Before initialization the index is zero. (Spec: invariant.)",
       "sort": "invariant",
       "component": "Checkpoint State"
     },
@@ -142,30 +198,58 @@
       "component": "Supply Cap and Exit Limits"
     },
     {
+      "id": "pausedVaultQuotesZero",
+      "title": "pausedVaultQuotesZero",
+      "description": "A paused vault quotes zero for every entry and exit, without reverting. (Spec: exitLimits.)",
+      "sort": "safety_property",
+      "component": "Supply Cap and Exit Limits"
+    },
+    {
+      "id": "pausedVaultBlocksEntriesAndExits",
+      "title": "pausedVaultBlocksEntriesAndExits",
+      "description": "A paused vault rejects every deposit, with or without permit, mint, withdrawal and redemption. (Spec: exitLimits.)",
+      "sort": "safety_property",
+      "component": "Supply Cap and Exit Limits"
+    },
+    {
       "id": "vaultBalanceTransitions",
       "title": "vaultBalanceTransitions",
-      "description": "Only withdraw and redeem can lower the vault's GHO balance. (Spec: payout.)",
+      "description": "Only withdraw and redeem can lower the vault's GHO balance. (Spec: exactAmounts.)",
+      "sort": "safety_property",
+      "component": "Payouts and Solvency"
+    },
+    {
+      "id": "depositMintsExactShares",
+      "title": "depositMintsExactShares",
+      "description": "A deposit takes the requested GHO from the caller and mints the most shares that it covers. (Spec: exactAmounts.)",
+      "sort": "safety_property",
+      "component": "Payouts and Solvency"
+    },
+    {
+      "id": "mintMintsExactShares",
+      "title": "mintMintsExactShares",
+      "description": "A mint mints the requested shares to the receiver and takes their value rounded up from the caller. (Spec: exactAmounts.)",
       "sort": "safety_property",
       "component": "Payouts and Solvency"
     },
     {
       "id": "withdrawBurnsExactShares",
       "title": "withdrawBurnsExactShares",
-      "description": "A withdrawal burns from the owner the fewest shares that cover the requested GHO. (Spec: payout.)",
+      "description": "A withdrawal burns from the owner the fewest shares that cover the requested GHO. (Spec: exactAmounts.)",
       "sort": "safety_property",
       "component": "Payouts and Solvency"
     },
     {
       "id": "redeemBurnsExactShares",
       "title": "redeemBurnsExactShares",
-      "description": "A redemption burns the requested shares from the owner and pays their value rounded down. (Spec: payout.)",
+      "description": "A redemption burns the requested shares from the owner and pays the receiver their value rounded down. (Spec: exactAmounts.)",
       "sort": "safety_property",
       "component": "Payouts and Solvency"
     },
     {
       "id": "userFlowPreservesFunding",
       "title": "userFlowPreservesFunding",
-      "description": "A successful deposit, mint, withdrawal or redemption never reduces the vault's GHO balance minus totalAssets. (Spec: rounding.)",
+      "description": "A successful entry or exit can only preserve or improve vault funding. (Spec: rounding.)",
       "sort": "safety_property",
       "component": "Payouts and Solvency"
     },
@@ -175,6 +259,34 @@
       "description": "An earlier user action does not change what a later user pays or receives, when the later call succeeds in both cases. (Spec: frontRunning.)",
       "sort": "attack_vector",
       "component": "Payouts and Solvency"
+    },
+    {
+      "id": "roleAdminIsDefault",
+      "title": "roleAdminIsDefault",
+      "description": "Every role's admin is DEFAULT_ADMIN_ROLE. (Spec: accessControl.)",
+      "sort": "invariant",
+      "component": "Access Control"
+    },
+    {
+      "id": "restrictedCallNeedsRole",
+      "title": "restrictedCallNeedsRole",
+      "description": "A call that is not permissionless succeeds only if the sender held the exact role listed for it. A new function fails here until it is listed. (Spec: accessControl.)",
+      "sort": "safety_property",
+      "component": "Access Control"
+    },
+    {
+      "id": "privilegedStateNeedsRole",
+      "title": "privilegedStateNeedsRole",
+      "description": "No call changes the pause state, the supply cap, the rate in force or the scheduled rate unless the sender holds the role that controls it. (Spec: accessControl.)",
+      "sort": "safety_property",
+      "component": "Access Control"
+    },
+    {
+      "id": "roleChangeNeedsAdmin",
+      "title": "roleChangeNeedsAdmin",
+      "description": "A role is granted only by a holder of its admin role, and removed only by that admin or by the holder itself. (Spec: accessControl.)",
+      "sort": "safety_property",
+      "component": "Access Control"
     }
   ]
 }
