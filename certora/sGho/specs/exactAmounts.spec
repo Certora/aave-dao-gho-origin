@@ -48,11 +48,12 @@ definition RAY() returns mathint = 10 ^ 27;
 /// Only a withdrawal or redemption may reduce the vault's GHO balance.
 rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> !f.isView && !f.isPure } {
     // A fresh proxy has no asset until initialize runs.
-    require asset() == gho || f.selector == sig:initialize(address,uint40,address,uint120,uint40,uint16).selector;
+    require asset() == gho || f.selector == sig:initialize(address,uint40,address,uint120,uint40,uint16).selector,
+        "GHO is the vault's asset, or the call is initialize";
     mathint vaultGho = gho.balanceOf(currentContract);
 
     // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
-    require e.msg.sender != currentContract => gho.balanceOf(e.msg.sender) + vaultGho <= max_uint256;
+    require e.msg.sender != currentContract => gho.balanceOf(e.msg.sender) + vaultGho <= max_uint256, "Two distinct GHO balances fit in uint256";
 
     f(e, args);
 
@@ -63,18 +64,18 @@ rule vaultBalanceTransitions(method f, env e, calldataarg args) filtered { f -> 
 
 /// A deposit takes the requested GHO from the caller and mints the most shares that it covers.
 rule depositMintsExactShares(env e, uint256 assets, address receiver) {
-    require asset() == gho;
+    require asset() == gho, "GHO is the vault's asset";
 
     mathint index = currentYieldIndex(e);
     // asset() == gho means initialized: yieldIndexAtLeastRay (invariant.spec) and accrualNeverLowersIndex (accrualScaling.spec) keep the index at least RAY.
-    require index > 0;
+    require index > 0, "Initialized vault keeps the index at least RAY";
     mathint receiverShares = balanceOf(receiver);
     mathint supply = totalSupply();
     // The receiver's balance is part of total supply, so minting to it cannot overflow it.
-    require receiverShares <= supply;
+    require receiverShares <= supply, "Receiver's balance is part of total supply";
     mathint callerGho = gho.balanceOf(e.msg.sender);
     // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
-    require e.msg.sender != currentContract => callerGho + gho.balanceOf(currentContract) <= max_uint256;
+    require e.msg.sender != currentContract => callerGho + gho.balanceOf(currentContract) <= max_uint256, "Two distinct GHO balances fit in uint256";
 
     mathint shares = deposit(e, assets, receiver);
 
@@ -88,13 +89,13 @@ rule depositMintsExactShares(env e, uint256 assets, address receiver) {
 
 /// A mint mints the requested shares to the receiver and takes their value rounded up from the caller.
 rule mintMintsExactShares(env e, uint256 shares, address receiver) {
-    require asset() == gho;
+    require asset() == gho, "GHO is the vault's asset";
 
     mathint index = currentYieldIndex(e);
     mathint receiverShares = balanceOf(receiver);
     mathint supply = totalSupply();
     // The receiver's balance is part of total supply, so minting to it cannot overflow it.
-    require receiverShares <= supply;
+    require receiverShares <= supply, "Receiver's balance is part of total supply";
     mathint callerGho = gho.balanceOf(e.msg.sender);
 
     mathint assets = mint(e, shares, receiver);
@@ -109,16 +110,16 @@ rule mintMintsExactShares(env e, uint256 shares, address receiver) {
 
 /// A withdrawal burns from the owner the fewest shares that cover the requested GHO.
 rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address owner) {
-    require asset() == gho;
+    require asset() == gho, "GHO is the vault's asset";
     
     mathint index = currentYieldIndex(e);
     mathint ownerShares = balanceOf(owner);
     mathint supply = totalSupply();
     // The owner's balance is part of total supply, so burning those shares cannot underflow it.
-    require ownerShares <= supply;
+    require ownerShares <= supply, "Owner's balance is part of total supply";
     mathint receiverGho = gho.balanceOf(receiver);
     // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
-    require receiver != currentContract => receiverGho + gho.balanceOf(currentContract) <= max_uint256;
+    require receiver != currentContract => receiverGho + gho.balanceOf(currentContract) <= max_uint256, "Two distinct GHO balances fit in uint256";
 
     mathint shares = withdraw(e, assets, receiver, owner);
 
@@ -132,16 +133,16 @@ rule withdrawBurnsExactShares(env e, uint256 assets, address receiver, address o
 
 /// A redemption burns the requested shares from the owner and pays the receiver their value rounded down.
 rule redeemBurnsExactShares(env e, uint256 shares, address receiver, address owner) {
-    require asset() == gho;
+    require asset() == gho, "GHO is the vault's asset";
     mathint index = currentYieldIndex(e);
     mathint ownerShares = balanceOf(owner);
     mathint supply = totalSupply();
 
     // The owner's balance is part of total supply, so burning those shares cannot underflow it.
-    require ownerShares <= supply;
+    require ownerShares <= supply, "Owner's balance is part of total supply";
     mathint receiverGho = gho.balanceOf(receiver);
     // Two distinct GHO balances sum to at most the total supply, so a transfer between them cannot overflow.
-    require receiver != currentContract => receiverGho + gho.balanceOf(currentContract) <= max_uint256;
+    require receiver != currentContract => receiverGho + gho.balanceOf(currentContract) <= max_uint256, "Two distinct GHO balances fit in uint256";
 
     mathint assets = redeem(e, shares, receiver, owner);
 

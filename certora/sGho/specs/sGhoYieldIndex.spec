@@ -40,7 +40,7 @@ definition isUserAction(method f) returns bool =
 /// A user action does not change the yield index.
 rule indexIndependentOfUserActions(method f) filtered { f -> isUserAction(f) } {
     env e1; env e2; calldataarg args;
-    require e2.block.timestamp >= e1.block.timestamp, "the index is read after the action";
+    require e2.block.timestamp >= e1.block.timestamp, "Index is read after the action";
 
     storage init = lastStorage;
 
@@ -59,9 +59,9 @@ rule indexIndependentOfUserActions(method f) filtered { f -> isUserAction(f) } {
 /// Check that scheduling and cancelling a future rate change preserves whether a later index read succeeds and what it returns.
 rule cancellingEqualsNeverScheduling(env schedule, env cancel, env reader, uint16 rate, uint40 effectiveAt) {
     // No scheduled change is still waiting, so setTargetRate does not replace one that cancel cannot restore.
-    require storedPendingRateEffectiveAt() <= schedule.block.timestamp;
-    require schedule.block.timestamp <= cancel.block.timestamp;
-    require cancel.block.timestamp <= reader.block.timestamp;
+    require storedPendingRateEffectiveAt() <= schedule.block.timestamp, "No scheduled change is still waiting";
+    require schedule.block.timestamp <= cancel.block.timestamp, "Cancel comes after the schedule";
+    require cancel.block.timestamp <= reader.block.timestamp, "Index is read after the cancel";
 
     // Read the index before the schedule and cancel.
     uint256 untouched = currentYieldIndex@withrevert(reader);
@@ -81,7 +81,7 @@ rule noCallDropsEffectiveUpdate(method f, env e, calldataarg args, uint16 newRat
 filtered {
     f -> !f.isView && !f.isPure && f.selector != sig:initialize(address,uint40,address,uint120,uint40,uint16).selector
 } {
-    require e.block.timestamp > 0, "block time is never zero";
+    require e.block.timestamp > 0, "Block time is never zero";
 
     // Read the checkpoint as the views resolve it, with an update that is already effective counted in.
     uint16 rateBefore = targetRate(e);
@@ -119,12 +119,12 @@ rule cancelRevertsOnlyWithoutRoleOrPending(env e) {
 /// Holds when the older scheduled change is due on every chain or on none when the new one arrives.
 /// Not covered: an older change that becomes due between the two calls. 
 rule scheduleTimeDoesNotChangeIndex(env early, env late, env reader, uint16 rate, uint40 effectiveAt) {
-    require early.block.timestamp <= late.block.timestamp, "the first call is the earlier one";
-    require late.block.timestamp <= reader.block.timestamp, "the index is read after both calls";
+    require early.block.timestamp <= late.block.timestamp, "First call is the earlier one";
+    require late.block.timestamp <= reader.block.timestamp, "Index is read after both calls";
 
     // An older scheduled change that falls between the two calls is cancelled by one and applied by the other.
     uint40 olderEffectiveAt = storedPendingRateEffectiveAt();
-    require olderEffectiveAt <= early.block.timestamp || olderEffectiveAt > late.block.timestamp, "an older scheduled change is due at both calls or at neither";
+    require olderEffectiveAt <= early.block.timestamp || olderEffectiveAt > late.block.timestamp, "An older scheduled change is due at both calls or at neither";
     
     // Save the state before the early call.
     storage init = lastStorage;

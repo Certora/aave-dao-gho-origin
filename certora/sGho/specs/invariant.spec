@@ -2,7 +2,8 @@
 // Both the current rate and any scheduled rate stay within the vault's limit.
 // A scheduled rate starts after the last update. With no change scheduled, the stored pending rate is zero.
 // An initialized vault's stored share price is at least one GHO per share. Before initialization it is zero.
-// At a fixed timestamp, an entry cannot take the value of outstanding shares over the supply cap.
+// An initialized vault's last update is positive, and initialize rejects a zero or future one.
+// At a fixed timestamp, an entry cannot take the value of outstanding shares over the supply cap, and every entry at or above it reverts.
 
 import "../../gsm/specs/shared/mulDiv_summaries.spec";
 
@@ -51,7 +52,7 @@ invariant lastUpdateNotInFuture(env e)
     {
         // Sound: block time never decreases, so every call that built the state read at e ran at or before e.
         preserved with (env eF) {
-            require eF.block.timestamp <= e.block.timestamp, "calls happen before the time the invariant is read at";
+            require eF.block.timestamp <= e.block.timestamp, "Calls happen before the time the invariant is read at";
         }
     }
 
@@ -66,12 +67,10 @@ invariant pendingScheduleConsistent()
     && (storedPendingRateEffectiveAt() == 0 => storedPendingTargetRate() == 0)
     filtered { f -> !f.isPure }
     {
-        // Sound: lastUpdateNotInFuture is proven for every env, and the state before a call at eF was built by calls no later than eF.
+        // An initialized vault has 0 < storedLastUpdate() <= eF.block.timestamp, so block time is positive.
         preserved with (env eF) {
             requireInvariant lastUpdateNotInFuture(eF);
-            // Sound: block time is a Unix time, so it is never zero. Zero is also the stored value for "no change scheduled",
-            // so at time zero setTargetRate(rate, 0) would pass the past-timestamp check and store a rate with no effective time.
-            require eF.block.timestamp > 0, "block time is never zero";
+            requireInvariant lastUpdatePositive();
         }
     }
 
@@ -81,12 +80,17 @@ invariant yieldIndexAtLeastRay()
     initializedVersion() == SGHO_REVISION() ? storedYieldIndex() >= RAY() : storedYieldIndex() == 0
     filtered { f -> !f.isPure }
 
+/// An initialized vault stores a positive checkpoint timestamp, so accrual never starts from time zero.
+invariant lastUpdatePositive()
+    initializedVersion() == SGHO_REVISION() => storedLastUpdate() > 0
+    filtered { f -> !f.isPure }
+
 // Value all outstanding shares at the live index, scaled by RAY and not rounded.
 function outstandingAssets(env e) returns mathint {
     return totalSupply() * currentYieldIndex(e);
 }
 
-/// An entry that starts within the cap must finish within it. Above the cap, only a zero-size entry may succeed.
+/// A successful entry finishes within the cap. Every entry at or above the cap reverts.
 rule entryRespectsSupplyCap(method f, env e, uint256 amount, address receiver)
 filtered {
     f -> f.selector == sig:deposit(uint256,address).selector
@@ -97,14 +101,22 @@ filtered {
     mathint before = outstandingAssets(e);
 
     if (f.selector == sig:deposit(uint256,address).selector) {
-        deposit(e, amount, receiver);
+        deposit@withrevert(e, amount, receiver);
     } else if (f.selector == sig:mint(uint256,address).selector) {
-        mint(e, amount, receiver);
+        mint@withrevert(e, amount, receiver);
     } else {
         uint256 deadline; IsGho.SignatureParams signature;
-        depositWithPermit(e, amount, receiver, deadline, signature);
+        depositWithPermit@withrevert(e, amount, receiver, deadline, signature);
     }
+    bool reverted = lastReverted;
 
-    assert before <= cap => outstandingAssets(e) <= cap, "entry crossed the supply cap";
-    assert before > cap => amount == 0, "a positive entry succeeded above the supply cap";
+    assert before >= cap => reverted, "an entry succeeded at or above the supply cap";
+    assert !reverted => outstandingAssets(e) <= cap, "entry crossed the supply cap";
+}
+
+/// initialize reverts on a zero or future checkpoint timestamp.
+rule initializeRejectsInvalidLastUpdate(env e, address gho, uint40 cap, address owner, uint120 index, uint40 lastUpdate, uint16 rate) {
+    initialize@withrevert(e, gho, cap, owner, index, lastUpdate, rate);
+
+    assert (lastUpdate == 0 || lastUpdate > e.block.timestamp) => lastReverted, "initialize accepted a zero or future checkpoint";
 }

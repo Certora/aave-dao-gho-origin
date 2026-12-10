@@ -1,5 +1,6 @@
 // maxWithdraw is the lower of the owner's value (rounded down) and the vault's GHO.
 // maxRedeem is the lower of the owner's shares and the shares the vault's GHO covers. A zero price gives zero.
+// A funded caller can deposit up to maxDeposit and mint up to maxMint. A zero quote leaves nothing to enter.
 // A paused vault quotes zero and reverts every deposit, mint, withdrawal and redemption.
 
 // Use the shared model for multiplication and division with rounding.
@@ -19,6 +20,8 @@ methods {
     function allowance(address, address) external returns (uint256) envfree;
     // Read the vault's GHO balance to cap exits at the funds available.
     function gho.balanceOf(address) external returns (uint256) envfree;
+    // Read how much GHO a depositor lets the vault pull.
+    function gho.allowance(address, address) external returns (uint256) envfree;
 
     // Run the matching token's balance lookup when the vault checks its GHO holdings.
     function _.balanceOf(address) external => DISPATCHER(false);
@@ -68,13 +71,13 @@ definition cappedFloor(mathint cap, mathint numerator, mathint denominator) retu
 
 /// An open vault caps the owner's rounded-down claim at its available GHO.
 rule maxWithdrawQuotesAvailableAssets(env e, address owner) {
-    require !paused();
-    require asset() == gho;
+    require !paused(), "Vault is open";
+    require asset() == gho, "GHO is the vault's asset";
 
     mathint index = currentYieldIndex(e);
     mathint position = balanceOf(owner) * index;
     mathint available = gho.balanceOf(currentContract);
-    require position < (max_uint256 + 1) * RAY(), "the owner's claim fits in uint256 assets";
+    require position < (max_uint256 + 1) * RAY(), "Owner's claim fits in uint256 assets";
 
     // Get Quote
     uint256 quote = maxWithdraw@withrevert(e, owner);
@@ -85,13 +88,13 @@ rule maxWithdrawQuotesAvailableAssets(env e, address owner) {
 
 /// An open vault caps redemptions at the owner's shares and the shares its GHO can cover.
 rule maxRedeemQuotesAvailableShares(env e, address owner) {
-    require !paused();
-    require asset() == gho;
+    require !paused(), "Vault is open";
+    require asset() == gho, "GHO is the vault's asset";
 
     mathint index = currentYieldIndex(e);
     mathint backing = gho.balanceOf(currentContract) * RAY();
     uint256 ownerShares = balanceOf(owner);
-    require index == 0 || backing < (max_uint256 + 1) * index,"at a positive index the available GHO converts to a uint256 share amount";
+    require index == 0 || backing < (max_uint256 + 1) * index, "At a positive index the available GHO converts to a uint256 share amount";
 
     // Get Quote
     uint256 quote = maxRedeem@withrevert(e, owner);
@@ -104,34 +107,75 @@ rule maxRedeemQuotesAvailableShares(env e, address owner) {
     }
 }
 
-/// An authorized caller can withdraw up to the quoted maximum while the vault is open.
+/// An authorized caller can withdraw any positive amount up to the quoted maximum while the vault is open.
+/// A zero amount reverts: zeroShare.spec covers it.
 rule quotedWithdrawalSucceeds(env e, address receiver, address owner, uint256 assets) {
-    require asset() == gho;
-    require !paused();
-    require owner != 0;
-    require e.msg.sender != 0;
-    require assets <= maxWithdraw(e, owner);
+    require asset() == gho, "GHO is the vault's asset";
+    require !paused(), "Vault is open";
+    require owner != 0, "Burning from the zero address reverts";
+    require e.msg.sender != 0, "No transaction comes from the zero address";
+    require assets > 0 && assets <= maxWithdraw(e, owner), "A positive withdrawal within the quote";
 
     // Enough shares to cover the assets at this index, including withdrawal rounding.
     mathint index = currentYieldIndex(e);
-    require e.msg.sender == owner || allowance(owner, e.msg.sender) * index >= assets * (10 ^ 27);
+    require e.msg.sender == owner || allowance(owner, e.msg.sender) * index >= assets * (10 ^ 27), "Caller owns the shares or its allowance covers them";
 
     withdraw@withrevert(e, assets, receiver, owner);
     assert !lastReverted, "a withdrawal within the quoted limit must succeed";
 }
 
-/// An authorized caller can redeem up to the quoted share limit while the vault is open.
+/// An authorized caller can redeem any positive number of shares up to the quoted limit while the vault is open.
+/// A zero amount reverts: zeroShare.spec covers it.
 rule quotedRedemptionSucceeds(env e, address receiver, address owner, uint256 shares) {
-    require asset() == gho;
-    require !paused();
-    require owner != 0;
-    require e.msg.sender != 0;
-    require shares <= maxRedeem(e, owner);
-    require e.msg.sender == owner || allowance(owner, e.msg.sender) >= shares;
+    require asset() == gho, "GHO is the vault's asset";
+    require !paused(), "Vault is open";
+    require owner != 0, "Burning from the zero address reverts";
+    require e.msg.sender != 0, "No transaction comes from the zero address";
+    require shares > 0 && shares <= maxRedeem(e, owner), "A positive redemption within the quote";
+    require e.msg.sender == owner || allowance(owner, e.msg.sender) >= shares,
+        "Caller owns the shares or its allowance covers them";
 
     redeem@withrevert(e, shares, receiver, owner);
     
     assert !lastReverted, "a redemption within the quoted limit must succeed";
+}
+
+/// A funded caller can deposit the full quote, or any smaller amount worth at least one share, while the vault is open.
+/// A zero quote leaves nothing to deposit.
+rule quotedDepositSucceeds(env e, address receiver, uint256 assets) {
+    require asset() == gho, "GHO is the vault's asset";
+    require !paused(), "Vault is open";
+    require receiver != 0, "Minting to the zero address reverts";
+    require e.msg.sender != currentContract, "Vault never deposits into itself";
+    require e.msg.value == 0, "Deposit is not payable";
+
+    uint256 quote = maxDeposit(e, receiver);
+    require assets <= quote, "A deposit within the quote";
+    require assets == quote || previewDeposit(e, assets) > 0, "Full quote, or a smaller amount worth at least one share";
+    require gho.balanceOf(e.msg.sender) >= assets && gho.allowance(e.msg.sender, currentContract) >= assets,"Caller holds and approved the GHO";
+
+    deposit@withrevert(e, assets, receiver);
+
+    assert !lastReverted <=> quote > 0, "a deposit within a positive quote must succeed, and a zero quote must revert";
+}
+
+/// A funded caller can mint any positive number of shares up to the quote while the vault is open.
+/// A zero quote leaves nothing to mint.
+rule quotedMintSucceeds(env e, address receiver, uint256 shares) {
+    require asset() == gho, "GHO is the vault's asset";
+    require !paused(), "Vault is open";
+    require receiver != 0, "Minting to the zero address reverts";
+    require e.msg.sender != currentContract, "Vault never mints to itself";
+    require e.msg.value == 0, "Mint is not payable";
+
+    require shares <= maxMint(e, receiver), "A mint within the quote";
+    uint256 assets = previewMint(e, shares);
+    require gho.balanceOf(e.msg.sender) >= assets && gho.allowance(e.msg.sender, currentContract) >= assets,
+        "Caller holds and approved the GHO";
+
+    mint@withrevert(e, shares, receiver);
+
+    assert !lastReverted <=> shares > 0, "a positive mint within the quote must succeed, and a zero mint must revert";
 }
 
 // Call the quote getter that f selects.
@@ -153,11 +197,8 @@ rule pausedVaultQuotesZero(method f, env e, address account) filtered {
       || f.selector == sig:maxWithdraw(address).selector
       || f.selector == sig:maxRedeem(address).selector
 } {
-    require paused();
-    
-    // Exclude the accrual-overflow state, where maxMint reads the index and reverts while paused.
-    // That state needs decades at the maximum rate without a checkpoint, and every conversion reverts in it too.
-    currentYieldIndex(e);
+    require paused(), "Vault is paused";
+    require e.msg.value == 0, "Quote getters are not payable";
 
     uint256 quote = pausedQuote@withrevert(f, e, account);
 
@@ -173,7 +214,7 @@ rule pausedVaultBlocksEntriesAndExits(method f, env e, calldataarg args) filtere
       || f.selector == sig:withdraw(uint256, address, address).selector
       || f.selector == sig:redeem(uint256, address, address).selector
 } {
-    require paused();
+    require paused(), "Vault is paused";
 
     f@withrevert(e, args);
 

@@ -11,21 +11,23 @@ methods {
         internal returns (uint256) => growth(rate, start, end);
 }
 
-// The result fits in uint120: compoundedInterest.spec : growthFitsUint120 below 2^4 elapsed, tests/misc/z3/sgho_compound_per_second.py above.
+// The result fits in uint120: compoundedInterest.spec : growthFitsUint120 below 2^4 elapsed, loopIterationStaysBounded
+// above, with Part 1 of tests/misc/z3/sgho_compound_per_second.py for the e^21 bound.
 persistent ghost growth(uint256, uint40, uint256) returns uint120 {
     // At least RAY: compoundedInterest.spec : growthAtLeastRay rules, for every elapsed below 2^40.
     axiom forall uint256 r. forall uint40 s. forall uint256 t. growth(r, s, t) >= 10 ^ 27;
     // Exactly RAY over zero elapsed time: compoundedInterest.spec : zeroElapsedIsRay.
     axiom forall uint256 r. forall uint40 s. forall uint256 t. t == s => growth(r, s, t) == 10 ^ 27;
     // A later end never gives less: compoundedInterest.spec : growthMonotoneInTime below 2^4 elapsed, loopIterationKeepsOrder
-    // above, where the start state, the early return and the absence of overflow are not machine-checked.
+    // above, with loopIterationStaysBounded for the absence of overflow. The start state, the early return and the link
+    // from both lemmas to the contract loop are not machine-checked.
     axiom forall uint256 r. forall uint40 s. forall uint256 t1. forall uint256 t2.
         t1 <= t2 => growth(r, s, t1) <= growth(r, s, t2);
 }
 
 /// For a fixed state, a later read of the yield index never returns less, including across a scheduled rate change.
 rule indexMonotoneInTime(env e1, env e2) {
-    require e1.block.timestamp <= e2.block.timestamp, "the second read is not before the first";
+    require e1.block.timestamp <= e2.block.timestamp, "Second read is not before the first";
 
     uint256 indexEarly = currentYieldIndex(e1);
     uint256 indexLate = currentYieldIndex(e2);

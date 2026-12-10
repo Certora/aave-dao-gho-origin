@@ -43,6 +43,8 @@ methods {
     // The vault is DummyERC20B in fundingRespectsLimits, which has no withdraw, so the call would always revert.
     function _.withdraw(uint256, address, address) external => HAVOC_ECF;
     // Pool and vault calls can move any token balance, but they do not call back into the steward.
+    // A callee without a steward role cannot change steward state, as onlyRoleHolderCalls shows.
+    // A callee with a role could only make calls that its role already allows, so role holders are trusted not to be funding sources.
     unresolved external in _._ => DISPATCH [] default HAVOC_ECF;
 
     function _.balanceOf(address) external => DISPATCHER(true);
@@ -203,10 +205,10 @@ rule setMaxFundingAmountStoresValue(env e, uint256 newMax) {
 /// A vault that is sGho or does not hold GHO, or an aToken that is not the GHO aToken of its Pool, reverts.
 rule invalidFundingSourceReverts(env e, address vault, address aToken, uint256 amount, bool fromVault) {
     if (fromVault) {
-        require vault == sgho || assetOf(vault) != gho, "the vault is not a valid GHO source";
+        require vault == sgho || assetOf(vault) != gho, "Vault is not a valid GHO source";
         fundSGhoFromVault@withrevert(e, vault, amount);
     } else {
-        require reserveATokenOf(poolOf(aToken), gho) != aToken, "the aToken is not the GHO aToken of its Pool";
+        require reserveATokenOf(poolOf(aToken), gho) != aToken, "Given aToken is not the GHO aToken of its Pool";
         fundSGhoFromAToken@withrevert(e, aToken, amount);
     }
 

@@ -4,6 +4,7 @@
 // The call reverts exactly when end is before start, rate * elapsed overflows, or the accrual guard trips, for elapsed below 2^ELAPSED_BITS.
 // From the same start, a later end never gives a smaller growth factor, for elapsed below 2^ELAPSED_BITS.
 // One iteration of a model of the loop keeps two runs in order of elapsed.
+// One iteration of a model of the loop keeps its products below 2^256 and its result below uint120, as the z3 script does.
 
 methods {
     function calculateCompoundedInterest(uint256, uint40, uint256) external returns (uint256) envfree;
@@ -17,8 +18,8 @@ definition MAX_ACCRUAL_EXPONENT() returns mathint = 21;
 
 /// From the same start, a later end never gives a smaller growth factor. Bounded: elapsed < 2^ELAPSED_BITS.
 rule growthMonotoneInTime(uint256 rate, uint40 start, uint256 end1, uint256 end2) {
-    require start <= end1 && end1 <= end2, "the first end is between the start and the second end";
-    require end2 - start < 2 ^ ELAPSED_BITS(), "bounded exponent: the loop runs at most ELAPSED_BITS times";
+    require start <= end1 && end1 <= end2, "First end is between the start and the second end";
+    require end2 - start < 2 ^ ELAPSED_BITS(), "Bounded exponent: the loop runs at most ELAPSED_BITS times";
 
     uint256 early = calculateCompoundedInterest(rate, start, end1);
     uint256 late = calculateCompoundedInterest(rate, start, end2);
@@ -31,10 +32,10 @@ rule growthMonotoneInTime(uint256 rate, uint40 start, uint256 end1, uint256 end2
 rule loopIterationKeepsOrder(mathint result1, mathint processed1, bool bit1,mathint result2, mathint processed2, bool bit2,mathint base, mathint step) 
 {
     mathint RAY = 10 ^ 27;
-    require RAY <= result1 && result1 <= base, "invariant for the first run";
-    require RAY <= result2 && result2 <= base, "invariant for the second run";
-    require 0 <= processed1 && processed1 < step && 0 <= processed2 && processed2 < step,"processed seconds come from the bits below step";
-    require processed1 <= processed2 => result1 <= result2, "invariant: order of the two runs";
+    require RAY <= result1 && result1 <= base, "Invariant for the first run";
+    require RAY <= result2 && result2 <= base, "Invariant for the second run";
+    require 0 <= processed1 && processed1 < step && 0 <= processed2 && processed2 < step,"Processed seconds come from the bits below step";
+    require processed1 <= processed2 => result1 <= result2, "Invariant: order of the two runs";
 
     mathint newResult1 = bit1 ? (result1 * base) / RAY : result1;
     mathint newResult2 = bit2 ? (result2 * base) / RAY : result2;
@@ -47,6 +48,43 @@ rule loopIterationKeepsOrder(mathint result1, mathint processed1, bool bit1,math
     assert newProcessed1 <= newProcessed2 => newResult1 <= newResult2, "the run with fewer seconds got ahead";
 }
 
+/// Part 2 of tests/misc/z3/sgho_compound_per_second.py at any elapsed: one iteration that starts within
+/// `RAY <= result <= P(processed)` and `RAY <= base <= P(step)` keeps both products below 2^256, ends within the bounds,
+/// and returns a value that fits in uint120. P(t) = (RAY + rate / year)^t, in RAY and not rounded, is not computable in CVL,
+/// so each p* below is floor(P(t)), constrained only by facts true for any rate. Part 1 of the script proves
+/// P(elapsed) <= MAX_GROWTH. The start state and the link to the contract loop are not machine-checked.
+rule loopIterationStaysBounded(mathint result, mathint base, mathint processed, mathint step, mathint m,mathint pProcessed, mathint pStep, mathint pProcessedPlusStep, mathint pTwoSteps, mathint pElapsed)
+{
+    mathint RAY = 10 ^ 27;
+    mathint MAX_GROWTH = 1318816 * 10 ^ 30;
+    // `step` = 2^k is the bit being read, `processed` the seconds of the bits already read, `m` = elapsed >> k.
+    require 0 <= processed && processed < step && m >= 1, "Loop state at the start of an iteration";
+    mathint elapsed = processed + step * m;
+
+    // P(a) * P(b) = P(a + b) * RAY, so floor(P(a)) * floor(P(b)) < (floor(P(a + b)) + 1) * RAY.
+    require pProcessed >= RAY && pStep >= RAY, "Growth over any time is at least RAY";
+    require pProcessed * pStep < (pProcessedPlusStep + 1) * RAY, "P(processed) * P(step) = P(processed + step) * RAY";
+    require pStep * pStep < (pTwoSteps + 1) * RAY, "P(step) * P(step) = P(2 * step) * RAY";
+    require pProcessed <= pElapsed, "More seconds never give less growth";
+    require processed + step <= elapsed => pProcessedPlusStep <= pElapsed, "More seconds never give less growth";
+    require 2 * step <= elapsed => pTwoSteps <= pElapsed, "More seconds never give less growth";
+    require pElapsed <= MAX_GROWTH, "Part 1 of the z3 script: P(elapsed) <= e^21 * RAY";
+
+    require RAY <= result && result <= pProcessed, "Invariant for result";
+    require RAY <= base && base <= pStep, "Invariant for base";
+
+    bool bitSet = m % 2 == 1;
+    bool loopContinues = m / 2 != 0;
+    mathint nextResult = bitSet ? (result * base) / RAY : result;
+    mathint nextBase = (base * base) / RAY;
+
+    assert bitSet => result * base <= max_uint256, "result * base overflows";
+    assert loopContinues => base * base <= max_uint256, "base * base overflows";
+    assert RAY <= nextResult && nextResult <= (bitSet ? pProcessedPlusStep : pProcessed) && nextResult <= MAX_GROWTH, "next result left its bounds";
+    assert loopContinues => RAY <= nextBase && nextBase <= pTwoSteps && nextBase <= MAX_GROWTH, "next base left its bounds";
+    assert !loopContinues => nextResult <= max_uint120, "the returned growth does not fit in uint120";
+}
+
 /// Over zero elapsed time the growth factor is exactly RAY, for any rate. Unbounded: the loop does not run.
 rule zeroElapsedIsRay(uint256 rate, uint40 start) {
     assert calculateCompoundedInterest(rate, start, start) == RAY(), "zero elapsed time did not give RAY";
@@ -55,7 +93,7 @@ rule zeroElapsedIsRay(uint256 rate, uint40 start) {
 /// A call that does not revert returns a value that fits in uint120. The rate is free, so the guard is tested at its limit.
 /// Covers elapsed < 2^ELAPSED_BITS.
 rule growthFitsUint120(uint256 rate, uint40 start, uint256 end) {
-    require start <= end && end - start < 2 ^ ELAPSED_BITS(), "bounded exponent: the loop runs at most ELAPSED_BITS times";
+    require start <= end && end - start < 2 ^ ELAPSED_BITS(), "Bounded exponent: the loop runs at most ELAPSED_BITS times";
 
     assert calculateCompoundedInterest(rate, start, end) <= max_uint120, "the growth factor does not fit in uint120";
 }
@@ -63,7 +101,7 @@ rule growthFitsUint120(uint256 rate, uint40 start, uint256 end) {
 /// The call reverts exactly when end is before start, `rate * elapsed` overflows, or the accrual guard trips.
 /// Bounded: elapsed < 2^ELAPSED_BITS when end is not before start.
 rule growthRevertConditions(uint256 rate, uint40 start, uint256 end) {
-    require end < start || end - start < 2 ^ ELAPSED_BITS(), "bounded exponent";
+    require end < start || end - start < 2 ^ ELAPSED_BITS(), "Bounded exponent";
 
     mathint elapsed = end - start;
     bool shouldRevert = end < start
@@ -77,7 +115,7 @@ rule growthRevertConditions(uint256 rate, uint40 start, uint256 end) {
 
 /// A call that does not revert never returns less than RAY. Covers elapsed < 512, for any rate.
 rule growthAtLeastRayBelow512(uint256 rate, uint40 start, uint256 end) {
-    require start <= end && end - start < 512, "this rule covers elapsed below 2^9, the band rules cover the rest";
+    require start <= end && end - start < 512, "This rule covers elapsed below 2^9, the band rules cover the rest";
     assert calculateCompoundedInterest(rate, start, end) >= RAY(), "the growth factor fell below RAY";
 }
 
@@ -86,7 +124,7 @@ rule growthAtLeastRayBelow512(uint256 rate, uint40 start, uint256 end) {
 /// A rate above the cap must revert. At or below the cap, a call that does not revert returns at least RAY.
 /// The two cases cover every rate, so nothing is assumed beyond the band.
 function assertGrowthFloorInBand(uint256 rate, uint40 start, uint256 end, mathint first) {
-    require start <= end && first <= end - start && end - start < 2 * first, "this rule covers one band, the other rules cover the rest";
+    require start <= end && first <= end - start && end - start < 2 * first, "This rule covers one band, the other rules cover the rest";
     // Largest rate * elapsed that passes the accrual guard.
     mathint productLimit = (MAX_ACCRUAL_EXPONENT() * RAY() + 1) * SECONDS_PER_YEAR() - 1;
     mathint initialBase = RAY() + rate / SECONDS_PER_YEAR();

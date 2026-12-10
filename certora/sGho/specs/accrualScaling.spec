@@ -7,7 +7,7 @@ methods {
 
     // Replace the exponentiation loop with any growth factor that fits in uint120, which
     // tests/misc/z3/sgho_compound_per_second.py proves. growthFitsUint120 in compoundedInterest.spec
-    // checks it on the real loop for a bounded exponent. The model may also revert, so the rule
+    // checks it on the real loop for a bounded exponent, and loopIterationStaysBounded on a model of one iteration. The model may also revert, so the rule
     // checks that accrual passes a failed growth calculation on.
     function sGho._calculateCompoundedInterest(uint256 rate, uint40 start, uint256 end)
         internal returns (uint256) => modelGrowth(rate, start, end);
@@ -27,7 +27,7 @@ definition RAY() returns mathint = 10 ^ 27;
 
 /// New index = old index × growth, rounded down. Reverts only if growth fails or the result overflows uint120.
 rule scaledIndexMatchesGrowth(uint120 index, uint16 rateBps, uint40 start, uint256 end) {
-    require rateBps > 0;
+    require rateBps > 0, "A zero rate is covered by zeroRatePreservesIndex";
     
     uint256 annualRate = assert_uint256(rateBps * RAY() / 10000);
     mathint product = to_mathint(index) * growth(annualRate, start, end);
@@ -45,7 +45,7 @@ rule scaledIndexMatchesGrowth(uint120 index, uint16 rateBps, uint40 start, uint2
 /// every elapsed below 2^40), accrual never lowers the index and keeps a zero index at zero. invariant.spec assumes both as axioms.
 rule accrualNeverLowersIndex(uint120 index, uint16 rateBps, uint40 start, uint256 end) {
     uint256 annualRate = assert_uint256(rateBps * RAY() / 10000);
-    require growth(annualRate, start, end) >= RAY(), "compoundedInterest.spec: the growth factor is at least RAY";
+    require growth(annualRate, start, end) >= RAY(), "Growth factor is at least RAY, proven in compoundedInterest.spec";
 
     uint120 actual = accrueYieldIndex(index, rateBps, start, end);
 

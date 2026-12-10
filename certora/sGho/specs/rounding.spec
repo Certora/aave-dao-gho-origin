@@ -48,13 +48,13 @@ filtered {
       || f.selector == sig:withdraw(uint256,address,address).selector
       || f.selector == sig:redeem(uint256,address,address).selector
 } {
-    require asset() == gho;
+    require asset() == gho, "GHO is the vault's asset";
     mathint surplusBefore = vaultSurplus(e);
 
     if (f.selector == sig:deposit(uint256,address).selector
         || f.selector == sig:depositWithPermit(uint256,address,uint256,IsGho.SignatureParams).selector
         || f.selector == sig:mint(uint256,address).selector) {
-        require e.msg.sender != currentContract, "the vault never calls itself to fund an entry";
+        require e.msg.sender != currentContract, "Vault never calls itself to fund an entry";
         if (f.selector == sig:deposit(uint256,address).selector) {
             deposit(e, amount, receiver);
         } else if (f.selector == sig:mint(uint256,address).selector) {
@@ -65,7 +65,7 @@ filtered {
         }
     } else {
         // The owner's balance is part of total supply, so burning those shares cannot underflow it.
-        require balanceOf(owner) <= totalSupply();
+        require balanceOf(owner) <= totalSupply(), "Owner's balance is part of total supply";
         if (f.selector == sig:withdraw(uint256,address,address).selector) {
             withdraw(e, amount, receiver, owner);
         } else {

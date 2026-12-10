@@ -74,9 +74,9 @@ interface IsGho {
   error EffectiveTimestampInPast();
 
   /**
-   * @notice Thrown when the initial checkpoint timestamp is in the future.
+   * @notice Thrown when the initial checkpoint timestamp is zero or in the future.
    */
-  error LastUpdateInFuture();
+  error InvalidLastUpdate();
 
   /**
    * @notice Thrown when the initial yield index is below RAY.
@@ -87,6 +87,11 @@ interface IsGho {
    * @notice Thrown when there is no scheduled update to cancel, or it is already effective.
    */
   error NoPendingTargetRate();
+
+  /**
+   * @notice Thrown when a deposit, mint, withdrawal or redemption is for zero shares.
+   */
+  error InvalidShares();
 
   /**
    * @notice Deposits GHO into the vault using permit and mints sGHO shares to the receiver.
