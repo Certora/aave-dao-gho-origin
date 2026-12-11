@@ -1,76 +1,51 @@
-# sGHO - Savings GHO Vault
+# sGHO
 
 ## Overview
 
-sGHO is an [EIP-4626](https://eips.ethereum.org/EIPS/eip-4626) vault that allows users to earn yield on their GHO tokens. The vault automatically accrues and distributes yield to depositors through internal accounting, with all logic self-contained in the sGHO contract.
+sGHO is an [ERC-4626](https://eips.ethereum.org/EIPS/eip-4626) vault over GHO. Its share price follows a yield index set by governance, not the GHO the vault holds. The DAO funds the yield by sending GHO to the vault.
 
-## Key Features
+## Yield
 
-- **Full EIP-4626 Compliance**: Complete implementation of the ERC-4626 standard for tokenized vaults
-- **Automatic Yield Accrual**: Yield compounds linearly between operations and is tracked via a yield index
-- **Role-Based Access Control**: Granular permissions for yield management and emergency operations
-- **Permit Support**: Gasless deposits using EIP-2612 permits
-- **Supply Cap Management**: Configurable maximum vault capacity
+- The index compounds every second at `targetRate`, an annual rate in basis points capped at `MAX_SAFE_RATE`: `index * (1 + targetRate / year) ^ elapsed` from the last checkpoint, rounding down at every step.
+- Growth over a period depends only on its length and the rate, not on how often users interact.
+- The index is checkpointed only when a rate change takes effect, as of that change's timestamp. `yieldIndex()` and `lastUpdate()` return that checkpoint, while `convertToAssets` returns the current value.
 
-## Architecture
+## Multi-chain synchronization
 
-### Core Components
+sGHO can run on several chains with an identical yield index, as long as every checkpoint happens at the same timestamp on every chain.
 
-**sGHO.sol**: The main vault contract implementing:
+- `setTargetRate(newRate, effectiveAt)` schedules a rate change at an absolute timestamp. A multi-chain AIP passes the same `effectiveAt` on every chain, so the rate switches at the same instant everywhere even though the payload executes at different times.
+- A scheduled update takes effect at `effectiveAt` without a transaction, and views account for it from then on. The next rate update, deposit or withdrawal writes it to storage, checkpointed at `effectiveAt`. Transfers do not.
+- To keep chains in sync, every scheduled update should be mirrored on all of them. A pending update can be overwritten by the next `setTargetRate` or dropped by `cancelPendingTargetRate`. To stay in sync, do either before the pending `effectiveAt` on every chain.
+- `effectiveAt == now` applies the update immediately at the chain-local time, for single-chain deployments.
+- A new chain is initialized from a live chain's `yieldIndex()`, `lastUpdate()` and `targetRate()`, with `lastUpdate` possibly in the past. A pending update on the source chain is not carried over and has to be scheduled on the new chain too. There is no function to overwrite the checkpoint after initialization.
 
-- ERC-4626 vault functionality (deposit, withdraw, mint, redeem)
-- ERC-20 token standard with permit support
-- Automatic yield accrual via yield index mechanism
-- Role-based access control using OpenZeppelin's AccessControl
-- Pausability mechanism for emergency situations
-- Emergency token rescue functionality
+## Supply cap
 
-## Yield Mechanism
+`supplyCap` is in whole assets (not scaled by decimals), stored as `uint40`. `maxDeposit` and `maxMint` stop at the cap, with the current assets rounded up. `maxDeposit` returns 0 when the remaining assets convert to zero shares.
 
-### How It Works
+## Events
 
-1. **Yield Index**: Tracks cumulative yield multiplier (in RAY precision, 1e27)
-2. **Linear Accrual**: Yield compounds linearly (via index updates) between operations
-3. **Share Conversion**: Asset/share conversions use current yield index
+| Event                        | Emitted when                                                                 |
+| :--------------------------- | :--------------------------------------------------------------------------- |
+| `TargetRateScheduled`        | `setTargetRate` is called, including with `effectiveAt == now`               |
+| `YieldUpdated`               | The yield index and the target rate are updated, including at initialization |
+| `PendingTargetRateCancelled` | A scheduled update is cancelled or replaced by a new one                     |
 
-### Key Parameters
+A scheduled update takes effect at `effectiveAt`. `YieldUpdated` is emitted by the first rate update, deposit or withdrawal at or after `effectiveAt`. It carries `effectiveAt`, not the block timestamp.
 
-- **Target Rate**: Annual percentage rate in basis points (max 50% = 5000). Maximum rate can be higher with frequent updates.
-- **Rate Per Second**: Rate at which the index will increase for each second passed (calculated from the set Target Rate)
-- **Yield Index**: Index used for share/asset conversions
+## Roles
 
-## Role Management
+| Role                  | Can                                                    |
+| :-------------------- | :----------------------------------------------------- |
+| `PAUSE_GUARDIAN_ROLE` | Pause and unpause deposits, withdrawals and transfers  |
+| `TOKEN_RESCUER_ROLE`  | Rescue tokens sent to the vault by mistake, except GHO |
+| `YIELD_MANAGER_ROLE`  | Set or schedule the target rate, set the supply cap    |
+| `RATE_CANCELLER_ROLE` | Cancel a scheduled target rate update                  |
 
-- `PAUSE_GUARDIAN_ROLE` : This role has permissions to pause/unpause any action related to sGho shares including deposits, withdrawals and transfers.
-- `TOKEN_RESCUER_ROLE` : This role has permissions to rescue tokens held on the contract
-- `YIELD_MANAGER_ROLE` : This role has permissions to update the yield target rate and the supply cap.
+## Integrator notes
 
-## Security Considerations
-
-### Built-in Protections
-
-- **Supply Cap**: Limits maximum vault capacity
-- **Rate Limits**: Maximum 50% annual rate to prevent excessive yield.
-- **Balance Checks**: Withdrawals limited by actual GHO balance
-
-### Important Limitations
-
-- **First-Come-First-Served**: Withdrawals depend on available GHO balance of the contract
-- **No Yield Buffer**: No explicit buffer for yield payments, so available yield is not guaranteed at any given time
-- **DAO Dependency**: Relies on DAO to maintain adequate GHO balance based on the yield index
-
-### Shortfall Risk
-
-The vault operates on a first-come, first-served basis. If the contract's GHO balance falls below the theoretical total assets, some users may be unable to withdraw their full balance until additional GHO is provided.
-
-## Math
-
-sGHO uses high-precision arithmetic to ensure accurate yield calculations and prevent precision loss during share/asset conversions.
-The following are key considerations for arithmetic precision in math operations:
-
-- **Yield Index**: Stored with RAY precision (1e27) to maintain accuracy over long periods
-- **Rate Calculations**: Annual rates converted to per-second rates with sufficient precision
-- **Share Conversions**: Asset-to-share and share-to-asset conversions use high-precision math
-- **Accumulated Interest**: Linear interest accumulation calculated with RAY precision
-
-For a comprehensive analysis of precision handling, edge cases, and mathematical considerations, see the [detailed precision analysis document](./sgho-precision-analysis/precision.md).
+- **Pricing**: use `convertToAssets` or `previewRedeem`. `yieldIndex()` can be months old.
+- **Withdrawals**: first come, first served. `maxWithdraw` and `maxRedeem` are limited by the GHO the vault holds, which can be below `totalAssets` until the DAO funds it.
+- **Zero shares**: `deposit`, `mint`, `withdraw` and `redeem` revert with `InvalidShares` when the shares minted or burned are zero. That includes a deposit too small to mint one share.
+- **Pausing**: blocks deposits, withdrawals and transfers. The `max*` functions return 0 while paused.
